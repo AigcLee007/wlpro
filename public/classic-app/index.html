@@ -20,7 +20,7 @@
         document.documentElement.classList.add("classic-vip-mode");
       }
     </script>
-    <link rel="stylesheet" href="/classic-app/style.css?v=catalog_nb3_26_v1" />
+    <link rel="stylesheet" href="/classic-app/style.css?v=nb3_layers_v3" />
   </head>
   <body>
     <div class="top-controls">
@@ -429,10 +429,21 @@
             </div>
 
             <div class="params-row catalog-extra" id="bananaOptions" hidden>
-              <label>背景 <select id="bananaBackground"><option value="AUTO">自动</option><option value="OPAQUE">不透明</option><option value="TRANSPARENT">透明</option></select></label>
-              <label>推理强度 <select id="bananaThinking"><option>LOW</option><option>MINIMAL</option><option selected>MEDIUM</option><option>HIGH</option></select></label>
-              <label><input type="checkbox" id="bananaSearch"> 网页搜索</label>
-              <label title="需要参考图，8K 不支持分层"><input type="checkbox" id="bananaLayers"> 分层输出 <span id="layerPrice"></span></label>
+              <label class="banana-field">背景
+                <select id="bananaBackground">
+                  <option value="AUTO">自动</option>
+                  <option value="OPAQUE">不透明</option>
+                  <option value="TRANSPARENT">透明</option>
+                </select>
+              </label>
+              <label class="banana-field">推理强度
+                <select id="bananaThinking">
+                  <option>LOW</option><option>MINIMAL</option><option selected>MEDIUM</option><option>HIGH</option>
+                </select>
+              </label>
+              <label class="banana-toggle">网页搜索<input type="checkbox" id="bananaSearch"></label>
+              <label class="banana-toggle">分层输出<span id="layerPrice"></span><input type="checkbox" id="bananaLayers" aria-describedby="bananaHint"></label>
+              <small id="bananaHint" role="status"></small>
             </div>
             <div class="params-row catalog-extra" id="animationOptions" hidden>
               <label>格式 <select id="animationFormat"><option value="gif">GIF</option><option value="png">PNG</option></select></label>
@@ -1054,8 +1065,8 @@
   </div>
 </div>
 
-    <script src="/classic-app/promptTags.js?v=catalog_nb3_26_v1"></script>
-    <script src="/classic-app/script.js?v=catalog_nb3_26_v1"></script>
-    <script src="/classic-app/unified-bridge.js?v=catalog_nb3_26_v1"></script>
+    <script src="/classic-app/promptTags.js?v=nb3_layers_v3"></script>
+    <script src="/classic-app/script.js?v=nb3_layers_v3"></script>
+    <script src="/classic-app/unified-bridge.js?v=nb3_layers_v3"></script>
   </body>
 </html>

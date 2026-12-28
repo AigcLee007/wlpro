@@ -5445,3 +5445,68 @@ html.classic-vip-mode .classic-live-empty {
 }
 .catalog-extra option { color: #222; }
 .catalog-extra input[type=number] { width: 64px; }
+
+#bananaOptions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  background: var(--module-bg);
+  border: var(--module-border);
+  border-radius: var(--radius);
+  padding: 16px;
+  color: var(--text-main);
+  font-size: 14px;
+}
+#bananaOptions label { min-width: 0; display: flex; gap: 6px; cursor: pointer; }
+#bananaOptions .banana-field { flex-direction: column; color: var(--text-sub); }
+#bananaOptions select {
+  appearance: auto;
+  width: 100%;
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid #8886;
+  border-radius: 20px;
+  font: inherit;
+  background: var(--input-bg);
+  color: var(--text-main);
+  cursor: pointer;
+  color-scheme: dark;
+}
+[data-theme="light"] #bananaOptions select { color-scheme: light; }
+#bananaOptions option { background: var(--option-bg); color: var(--text-main); }
+#bananaOptions .banana-toggle { align-items: center; min-height: 36px; }
+#bananaOptions input[type="checkbox"] {
+  appearance: none;
+  display: block;
+  position: static;
+  opacity: 1;
+  flex: 0 0 42px;
+  width: 42px;
+  height: 24px;
+  padding: 3px;
+  margin: 0 0 0 auto;
+  box-sizing: border-box;
+  border: 0;
+  border-radius: 20px;
+  background: #797982;
+  cursor: pointer;
+}
+#bananaOptions input::before {
+  content: "";
+  display: block;
+  width: 18px;
+  height: 18px;
+  background: white;
+  border-radius: 50%;
+}
+#bananaOptions input:checked { background: var(--banana); }
+#bananaOptions input:checked::before { transform: translateX(18px); background: #242424; }
+#bananaOptions :focus-visible { outline: 2px solid var(--accent-blue); outline-offset: 2px; }
+#bananaOptions label:has(:disabled) { opacity: .6; cursor: not-allowed; }
+#bananaOptions :disabled { cursor: not-allowed; }
+#bananaHint { grid-column: 1 / -1; color: var(--text-sub); font-size: 13px; }
+#bananaHint:empty, #layerPrice:empty { display: none; }
+@media (max-width: 520px) {
+  #bananaOptions { gap: 8px; padding: 12px; }
+  #bananaOptions .banana-toggle { grid-column: 1 / -1; }
+}

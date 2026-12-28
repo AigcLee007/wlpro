@@ -3376,7 +3376,8 @@ const handleImageGeneration = async (req, res) => {
     if (isGeminiNativeRoute(route)) {
       const isAsyncGeminiRoute = routeMode === "async";
       const shouldBackgroundGeminiRoute =
-        isAsyncGeminiRoute || shouldRunSyncImageRouteInBackground(route);
+        isAsyncGeminiRoute || shouldRunSyncImageRouteInBackground(route) ||
+        (route.modelFamily === "nano-banana-3" && requestBody.asyncTask === true);
       const geminiExecutionMode = isAsyncGeminiRoute ? "async" : "background_sync";
       if (shouldUseBilling) {
         billingCharge = await reservePoints(billingAccount.accountId, pointCost, {

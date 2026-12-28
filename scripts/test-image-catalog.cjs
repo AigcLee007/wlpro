@@ -72,6 +72,21 @@ async function run() {
     await request("edit",{...nb,image:"YQ==",routeId:"nano-banana-3-mouxi-official"});
     assert.equal(charges.at(-1),6);
     assert(calls.at(-1).body.layer_decomposition);
+    const layered = {routeId:"nano-banana-3-routek",modelId:"nano-banana-3",uiMode:"classic",
+      asyncTask:true,layers:true,image_size:"4K",thinking_level:"HIGH",google_search:true,
+      contents:[{role:"user",parts:[{text:"test"},{inlineData:{mimeType:"image/png",data:"YQ=="}}]}]};
+    const receipt = await request("generate",layered);
+    assert.equal(receipt.status,"processing");
+    assert.equal(charges.at(-1),5);
+    const upstream = calls.at(-1).body;
+    assert.equal(upstream.contents[0].parts[0].inlineData.data,"YQ==");
+    assert.match(upstream.contents[0].parts[1].text,/独立图层/);
+    assert.equal(upstream.generationConfig.imageConfig.imageOutputOptions.mimeType,"image/png");
+    assert(upstream.tools);
+    const output = await request("task/"+encodeURIComponent(receipt.task_id));
+    assert.equal(output.status,"succeeded");
+    assert.equal(output.images.length,2);
+    assert.equal(settlements.at(-1),"SUCCESS");
     const stable = {routeId:"gpt-image-2.6-sunburst-mouxihub",size:"4096x4096",image_size:"4k"};
     for (const path of ["generate","edit"]) {
       const response = await request(path,{...stable,...(path==="edit"?{image:"YQ=="}:{})});
@@ -101,6 +116,11 @@ async function run() {
     await request("gemini/generate",{...nb,layers:false},500);
     await request("generate",{...nb,layers:false},500);
     assert.equal(refunds.length,2);
+    const failed = await request("generate",layered);
+    const failure = await request("task/"+encodeURIComponent(failed.task_id));
+    assert.equal(failure.status,"failed");
+    assert.equal(settlements.at(-1),"FAILED");
+    assert.equal(refunds.length,3);
     console.log("PASS: catalogs, generation, editing, size keys, polling, GIF, billing and refund");
   } finally {server.close();}
 }

@@ -1472,6 +1472,13 @@
     layers.disabled = !banana || !refImages.length || getCurrentSelectedSize() === "8k";
     if (layers.disabled) layers.checked = false;
     el("layerPrice").textContent = route?.layerSurcharge ? "(+" + route.layerSurcharge + ")" : "";
+    const hints = [];
+    if (bg.disabled) hints.push("LOW 仅支持自动背景");
+    if (layers.disabled) hints.push(getCurrentSelectedSize() === "8k"
+      ? "8K 不支持分层，请选择 1K、2K 或 4K" : "添加参考图后可开启分层输出");
+    else if (layers.checked) hints.push(route.line === "routek"
+      ? "稳定线路通过提示词分层，可能只返回一张图。建议使用 2K。" : "每个返回的图层可单独预览和保存");
+    el("bananaHint").textContent = hints.join(" · ");
     syncClassicPriceUi();
   };
   document.querySelectorAll(".catalog-extra").forEach(row =>
@@ -2192,7 +2199,15 @@
     if (!grid) return;
     grid.innerHTML = "";
 
-    const mergedRecords = mergeRemoteAndLocalHistoryRecords(records);
+    // Keep pagination on the original record; give each layer a distinct thumbnail cache key.
+    const mergedRecords = mergeRemoteAndLocalHistoryRecords(records.flatMap(record => {
+      if (record.modelId !== "nano-banana-3" || !Array.isArray(record.resultUrls) || record.resultUrls.length < 2)
+        return [record];
+      return record.resultUrls.map((url, index) => ({
+        ...record, id: index ? record.id + ":layer:" + index : record.id,
+        resultUrls: [url], previewUrl: index ? url : record.previewUrl,
+      }));
+    }));
 
     if (!Array.isArray(mergedRecords) || mergedRecords.length === 0) {
       grid.innerHTML =
@@ -2436,6 +2451,7 @@
           pollSingleTask(record.taskId, "", String(record.outputSize || "1K"), index + 1, {
             trackUi: false,
             route: getCurrentRoute(),
+            modelId: record.modelId,
             taskId: record.taskId,
             promptSnapshot: record.prompt || "",
             modelLabel: record.modelId || record.model || "",
@@ -2619,7 +2635,10 @@
       });
     };
 
+    let polling = false;
     const checkLoop = setInterval(async () => {
+      if (polling) return;
+      polling = true;
       try {
         if (Date.now() - startedAt > maxPollMs) {
           clearInterval(checkLoop);
@@ -2666,11 +2685,27 @@
           rawJson.status || rawJson.state || rawJson.data?.status || "",
         ).toUpperCase();
 
-        const imageUrls = extractImmediateImageUrls(rawJson);
+        // Native responses also include preview_url and thumbnails; those are not layers.
+        const imageUrls = options.modelId === "nano-banana-3" && Array.isArray(rawJson.images) && rawJson.images.length
+          ? [...new Set(rawJson.images.filter(url => typeof url === "string" && url.trim()))]
+          : extractImmediateImageUrls(rawJson);
         if (imageUrls.length > 0) {
           clearInterval(checkLoop);
           removePendingTask(taskId);
           removePendingTaskFromGallery(taskId);
+          // Additional layers share the billed job. Only the first result completes a batch slot.
+          if (options.modelId === "nano-banana-3") {
+            for (let i = imageUrls.length - 1; i > 0; i--) {
+              const layerId = taskId + ":layer:" + i;
+              window.completeClassicLiveTask?.(layerId, imageUrls[i], {
+                taskId: layerId, prompt: promptSnapshot, size, index: i + 1,
+                modelLabel: options.modelLabel, routeLabel: options.routeLabel,
+              });
+              saveToHistory(imageUrls[i], promptSnapshot);
+            }
+            if (options.layers && imageUrls.length === 1)
+              showSoftToast("上游仅返回一张图片，未得到独立图层");
+          }
           completeLiveTask(imageUrls[0], 0);
           if (canUpdateMainUi(options.runToken, trackUi)) {
             appendImageToGrid(imageUrls[0], size, null, {
@@ -2725,6 +2760,8 @@
             handleSingleError(errorMessage, size);
           }
         }
+      } finally {
+        polling = false;
       }
     }, 5000);
   };
@@ -2889,38 +2926,36 @@
     };
 
     if (isGeminiNativeSyncRoute(selectedRoute)) {
-      const markSubmitSettled = createSubmitSettledTracker(1);
-      const liveTaskIds = Array.from({ length: batchSize }, (_, taskIndex) =>
-        createLiveTask(taskIndex + 1),
-      ).filter(Boolean);
-      submitSingleTask(
-        buildClassicGeminiPayload({
-          selectedModel,
-          selectedRoute,
-          prompt: currentPrompt,
-          ratio,
-          size,
-          quantity: batchSize,
-          referenceImages: normalizedRefImages,
-        }),
-        key,
-        size,
-        1,
-        {
+      // The background endpoint accepts one generation per task, including multi-layer jobs.
+      const background = selectedModel.id === "nano-banana-3";
+      const jobs = background ? batchSize : 1;
+      const quantity = background ? 1 : batchSize;
+      const markSubmitSettled = createSubmitSettledTracker(jobs);
+      for (let i = 0; i < jobs; i++) {
+        const liveTaskIds = Array.from({ length: quantity }, (_, slot) =>
+          createLiveTask(i + slot + 1),
+        ).filter(Boolean);
+        const payload = buildClassicGeminiPayload({
+          selectedModel, selectedRoute, prompt: currentPrompt, ratio, size,
+          quantity, referenceImages: normalizedRefImages,
+        });
+        if (background) payload.asyncTask = true;
+        submitSingleTask(payload, key, size, i + 1, {
           route: selectedRoute,
           modelId: selectedModel.id,
           model: requestModel,
           runToken,
           trackUi: true,
-          endpoint: "/api/gemini/generate",
-          expectedCount: batchSize,
+          endpoint: background ? "/api/generate" : "/api/gemini/generate",
+          layers: payload.layers,
+          expectedCount: quantity,
           liveTaskIds,
           promptSnapshot: promptBaseText,
           modelLabel,
           routeLabel,
           onSubmitSettled: markSubmitSettled,
-        },
-      );
+        });
+      }
       return;
     }
 
