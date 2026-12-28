@@ -207,8 +207,8 @@
       "transport": "gemini-native",
       "mode": "sync",
       "baseUrl": "https://api.mouxihub.com",
-      "generatePath": "/nano-banana/v1beta/models/{model}:generateContent",
-      "upstreamModel": "nano-banana-3",
+      "generatePath": "/v1beta/models/{model}:generateContent",
+      "upstreamModel": "gemini-nano-banana-3",
       "apiKeyEnv": "Nanobanana3_mouxi",
       "pointCost": 5,
       "sizeOverrides": {

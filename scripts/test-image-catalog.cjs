@@ -72,6 +72,7 @@ async function run() {
     await request("edit",{...nb,image:"YQ==",routeId:"nano-banana-3-mouxi-official"});
     assert.equal(charges.at(-1),6);
     assert(calls.at(-1).body.layer_decomposition);
+    assert.equal(calls.at(-1).url, "https://api.mouxihub.com/v1beta/models/gemini-nano-banana-3:generateContent");
     const layered = {routeId:"nano-banana-3-routek",modelId:"nano-banana-3",uiMode:"classic",
       asyncTask:true,layers:true,image_size:"4K",thinking_level:"HIGH",google_search:true,
       contents:[{role:"user",parts:[{text:"test"},{inlineData:{mimeType:"image/png",data:"YQ=="}}]}]};
