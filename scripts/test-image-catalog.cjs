@@ -121,6 +121,41 @@ async function run() {
     assert.equal(failure.status,"failed");
     assert.equal(settlements.at(-1),"FAILED");
     assert.equal(refunds.length,3);
+    const originalWarn = console.warn;
+    const originalPost = axios.post;
+    const diagnostics = [];
+    console.warn = (...args) => {
+      if (args[0] === "[MouxiNB3]") diagnostics.push(JSON.parse(args[1]));
+      else originalWarn(...args);
+    };
+    try {
+      for (const [kind, status, data] of [
+        ["html", 200, "<html>private-data</html>"],
+        ["auth_or_access", 401, {error:{message:"private-data"}}],
+        ["empty_body", 204, ""],
+        ["blocked", 200, {promptFeedback:{blockReason:"private-data"}}],
+        ["task_receipt", 200, {task_id:"private-data"}],
+        ["nested_candidates", 200, {data:{candidates:[]}}],
+        ["no_images", 200, {candidates:[{content:{parts:[{text:"private-data"}]}}]}],
+        ["unexpected_format", 200, {"private-data":"private-data"}],
+      ]) {
+        axios.post = async () => {
+          const response = {status,data};
+          if (status >= 400) throw Object.assign(new Error("private-data"), {response});
+          return response;
+        };
+        const job = await request("generate",{...layered,routeId:"nano-banana-3-mouxi-official"});
+        const result = await request("task/"+encodeURIComponent(job.task_id));
+        assert.equal(result.status,"failed");
+        assert.equal(diagnostics.at(-1).kind,kind);
+        assert.equal(diagnostics.at(-1).layers,true);
+        assert.equal(settlements.at(-1),"FAILED");
+        assert(!JSON.stringify([diagnostics,result]).includes("private-data"));
+      }
+    } finally {
+      console.warn = originalWarn;
+      axios.post = originalPost;
+    }
     console.log("PASS: catalogs, generation, editing, size keys, polling, GIF, billing and refund");
   } finally {server.close();}
 }

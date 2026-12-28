@@ -1632,6 +1632,48 @@ const postJsonWithTlsFallback = async ({
   );
 };
 
+// Only emit fixed labels and counts. Provider messages, URLs and arbitrary keys can contain user data.
+const describeMouxiFailure = (response, layers, started) => {
+  const body = response?.data;
+  const status = Number(response?.status) || 0;
+  const type = String(response?.headers?.["content-type"] || "").split(";")[0].trim().toLowerCase();
+  const html = type === "text/html" || (typeof body === "string" && /^\s*<(?:!doctype|html)/i.test(body));
+  const code = Number(body?.error?.code ?? body?.code);
+  const message = String(body?.error?.message || body?.message || body?.error || "").slice(0, 500);
+  const fields = ["candidates", "promptFeedback", "error", "message", "code", "data", "images",
+    "layers", "results", "task_id", "taskId", "status", "id", "choices", "output"]
+    .filter(key => Object.hasOwn(body ?? {}, key));
+  const kind = !response ? "network"
+    : html ? "html"
+    : [401, 403].includes(status) || [401, 403].includes(code) || /invalid.{0,10}key|unauthori|无效.{0,5}令牌/i.test(message) ? "auth_or_access"
+    : status === 429 || code === 429 ? "rate_limit"
+    : body?.promptFeedback?.blockReason ? "blocked"
+    : body?.error || status >= 400 ? "upstream_error"
+    : body == null || (typeof body === "string" && !body.trim()) ? "empty_body"
+    : body?.task_id || body?.taskId || body?.data?.task_id ? "task_receipt"
+    : Array.isArray(body?.data?.candidates) ? "nested_candidates"
+    : Array.isArray(body?.candidates) ? (body.candidates.length ? "no_images" : "empty_candidates")
+    : "unexpected_format";
+  const diagnostic = {
+    kind, layers, status, elapsedMs: Date.now() - started,
+    contentType: ["application/json", "text/plain", "text/html", "text/event-stream"].includes(type) ? type : "other",
+    fields, code: Number.isInteger(code) && code >= 100 && code <= 599 ? code : null,
+    redirected: Boolean(response?.request?._redirectable?._redirectCount),
+  };
+  console.warn("[MouxiNB3]", JSON.stringify(diagnostic));
+  const label = {
+    html: "官转线路返回了网页，请检查上游网关",
+    auth_or_access: "官转线路鉴权或访问受限，请联系管理员",
+    blocked: "官转线路拦截了本次请求",
+    rate_limit: "官转线路请求频繁，请稍后再试",
+    task_receipt: "官转线路返回了任务编号，尚未收到图片",
+    network: "官转线路连接失败或超时",
+  }[kind] || "官转线路未返回可识别的图片";
+  const error = new Error(label);
+  if (status >= 400 && status <= 599) error.response = { status };
+  return error;
+};
+
 const executeGeminiNativeGenerate = async ({
   route,
   requestBody,
@@ -1905,8 +1947,8 @@ const executeGeminiNativeGenerate = async ({
         : {}),
     };
 
-    const debugBody = JSON.parse(JSON.stringify(camelBody));
-    if (debugBody.contents?.[0]?.parts) {
+    const debugBody = isMouxiOfficialRoute ? null : JSON.parse(JSON.stringify(camelBody));
+    if (debugBody?.contents?.[0]?.parts) {
       debugBody.contents[0].parts = debugBody.contents[0].parts.map((part) => {
         if (part.inlineData) {
           return {
@@ -1931,11 +1973,10 @@ const executeGeminiNativeGenerate = async ({
   const executeGeminiPayloadSequence = async (resolvedImageSize) => {
     const { camelBody, snakeBody, noConfigBody, debugBody } =
       buildGeminiBodies(resolvedImageSize);
-    console.log(`[${logTag}] Model: ${model}, Endpoint: ${endpoint}`);
-    console.log(
-      `[${logTag}] Primary Gemini Payload (camelCase):`,
-      JSON.stringify(debugBody, null, 2),
-    );
+    if (debugBody) {
+      console.log(`[${logTag}] Model: ${model}, Endpoint: ${endpoint}`);
+      console.log(`[${logTag}] Primary Gemini Payload (camelCase):`, JSON.stringify(debugBody, null, 2));
+    }
 
     try {
       return await postJsonWithTlsFallback({
@@ -1983,10 +2024,12 @@ const executeGeminiNativeGenerate = async ({
     }
   };
 
+  const started = Date.now();
   let response;
   try {
     response = await executeGeminiPayloadSequence(finalImageSize);
   } catch (error) {
+    if (isMouxiOfficialRoute) throw describeMouxiFailure(error.response, wantsLayers, started);
     error.geminiNative = {
       routeId: route?.id || null,
       model,
@@ -1998,7 +2041,8 @@ const executeGeminiNativeGenerate = async ({
   }
 
   const candidates = response.data?.candidates;
-  if (!candidates || candidates.length === 0) {
+  if (!Array.isArray(candidates) || candidates.length === 0) {
+    if (isMouxiOfficialRoute) throw describeMouxiFailure(response, wantsLayers, started);
     throw new Error("Gemini native response is empty");
   }
 
@@ -2021,6 +2065,7 @@ const executeGeminiNativeGenerate = async ({
   }
 
   if (resultImages.length === 0) {
+    if (isMouxiOfficialRoute) throw describeMouxiFailure(response, wantsLayers, started);
     const error = new Error("Gemini native response did not include images");
     error.resultText = resultText;
     throw error;
