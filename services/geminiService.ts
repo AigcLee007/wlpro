@@ -194,7 +194,7 @@ export const generateImage = async (
     imageSize: string = '1k',
     n: number = 1,
     onProgress?: (progress: number) => void,
-    options?: { routeId?: string; model?: string; modelId?: string }
+    options?: { routeId?: string; model?: string; modelId?: string; fields?: Record<string, unknown> }
 ): Promise<string[]> => {
     const endpoint = `${cleanUrl(API_BASE_URL)}/generate`;
     const billingHeaders = await getAuthorizedBillingHeaders();
@@ -207,6 +207,7 @@ export const generateImage = async (
             'Content-Type': 'application/json'
         },
         body: JSON.stringify({
+            ...options?.fields,
             model: options?.model || getModelBySize(imageSize),
             modelId: options?.modelId,
             prompt,
@@ -253,7 +254,7 @@ export const editImage = async (
     imageSize: string = '1k',
     n: number = 1,
     onProgress?: (progress: number) => void,
-    options?: { routeId?: string; model?: string; modelId?: string }
+    options?: { routeId?: string; model?: string; modelId?: string; fields?: Record<string, unknown> }
 ): Promise<string[]> => {
     const endpoint = `${cleanUrl(API_BASE_URL)}/generate`;
     const rawBase64 = extractBase64(base64Image);
@@ -267,6 +268,7 @@ export const editImage = async (
             'Content-Type': 'application/json'
         },
         body: JSON.stringify({
+            ...options?.fields,
             model: options?.model || getModelBySize(imageSize),
             modelId: options?.modelId,
             prompt,

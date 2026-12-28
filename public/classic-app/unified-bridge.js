@@ -582,7 +582,7 @@
   });
   const normalizeSizeKey = (value) => {
     const normalized = String(value || "").trim().toLowerCase();
-    return ["1k", "2k", "4k"].includes(normalized) ? normalized : "";
+    return ["1k", "2k", "4k", "8k"].includes(normalized) ? normalized : "";
   };
   const normalizeSizeOverrides = (overrides) => {
     const next = {};
@@ -627,6 +627,9 @@
     useRequestModel: raw.useRequestModel === true,
     requiresDataUriReferences: raw.requiresDataUriReferences === true,
     pointCost: toPointNumber(raw.pointCost || 0, 0),
+    directKeyOnly: raw.directKeyOnly === true,
+    layerSurcharge: Number(raw.layerSurcharge || 0),
+    supportedQualities: raw.supportedQualities || [],
     sizeOverrides: normalizeSizeOverrides(raw.sizeOverrides),
     isActive: raw.isActive !== false,
     isDefaultRoute: raw.isDefaultRoute === true,
@@ -699,7 +702,7 @@
     const currentModel = getCurrentModel();
     if (!currentModel) return [];
     const routes = getRoutesForModel(currentModel.id);
-    if (!isApiKeyCompatibilityMode()) return routes;
+    if (!isApiKeyCompatibilityMode()) return routes.filter(r => !r.directKeyOnly);
     return routes.filter((route) => route.allowUserApiKeyWithoutLogin === true);
   };
   const getCurrentRoute = () => {
@@ -723,7 +726,7 @@
       .trim()
       .toLowerCase();
     const model = getCurrentModel();
-    const options =
+    const options = getCurrentRoute()?.id === "gpt-image-2.6-sunburst-osodm-1k" ? ["1k"] :
       Array.isArray(model?.sizeOptions) && model.sizeOptions.length > 0
         ? model.sizeOptions
         : [model?.defaultSize || "1k"];
@@ -753,7 +756,7 @@
   };
   const getDisplayRouteForModel = (modelId, preferredLine = "") => {
     const routes = getRoutesForModel(modelId).filter((route) =>
-      isApiKeyCompatibilityMode() ? route.allowUserApiKeyWithoutLogin === true : true,
+      isApiKeyCompatibilityMode() ? route.allowUserApiKeyWithoutLogin === true : !route.directKeyOnly,
     );
     if (routes.length === 0) return null;
     const preferredLineKey = normalizeRouteLineKey(preferredLine);
@@ -766,7 +769,7 @@
   };
   const getLowestCostRouteForModel = (modelId, size) => {
     const routes = getRoutesForModel(modelId).filter((route) =>
-      isApiKeyCompatibilityMode() ? route.allowUserApiKeyWithoutLogin === true : true,
+      isApiKeyCompatibilityMode() ? route.allowUserApiKeyWithoutLogin === true : !route.directKeyOnly,
     );
     if (routes.length === 0) return null;
     return [...routes].sort((left, right) => {
@@ -790,6 +793,7 @@
     const resolvedRequestModel = String(requestModel || model?.requestModel || "").trim();
     return (
       modelId === "gpt-image-2" ||
+      modelId === "gpt-image-2.6-sunburst" ||
       modelId === "gpt-image-2.5-sunburst" ||
       resolvedRequestModel === "gpt-image-2" ||
       resolvedRequestModel === "gpt-image-2-all" ||
@@ -945,6 +949,13 @@
       moderation: gptSettings.moderation,
       n,
     };
+    if (selectedRoute.id === "gpt-image-2.6-sunburst-osodm-1k") {
+      payload.output_format = document.getElementById("animationFormat").value;
+      payload.complexity = document.getElementById("animationComplexity").value;
+      payload.frame_count = Number(document.getElementById("animationFrames").value);
+      payload.frame_duration_ms = Number(document.getElementById("animationDuration").value);
+      return payload;
+    }
     if (gptSettings.outputFormat !== "png" && gptSettings.outputCompression !== null) {
       payload.output_compression = Math.max(
         0,
@@ -991,6 +1002,13 @@
       prompt,
       aspect_ratio: ratio,
       image_size: String(size || "1K").trim().toUpperCase(),
+      ...(selectedModel.id === "nano-banana-3" ? {
+        image_background: document.getElementById("bananaBackground").value,
+        thinking_level: document.getElementById("bananaThinking").value,
+        google_search: document.getElementById("bananaSearch").checked,
+        layers: document.getElementById("bananaLayers").checked,
+        output_format: "IMAGE_ONLY",
+      } : {}),
       strict_native_config: true,
       n: quantity,
       contents: [
@@ -1107,7 +1125,7 @@
       triggerLabel.innerText = selected ? `${icon ? `${icon} ` : ""}${selected.label}` : "暂无可用模型";
     }
     if (triggerVal) {
-      const selectedRoute = selected ? getLowestCostRouteForModel(selected.id, selectedSize) : null;
+      const selectedRoute = selected ? getCurrentRoute() : null;
       const selectedCost = formatCoinLabel(
         selectedRoute ? getRoutePointCost(selectedRoute, selectedSize) : selected?.selectorCost || 0,
       );
@@ -1159,7 +1177,7 @@
     if (!menu || !module) return;
 
     const model = getCurrentModel();
-    const options =
+    const options = getCurrentRoute()?.id === "gpt-image-2.6-sunburst-osodm-1k" ? ["1k"] :
       Array.isArray(model?.sizeOptions) && model.sizeOptions.length > 0
         ? model.sizeOptions
         : [model?.defaultSize || "1k"];
@@ -1429,6 +1447,35 @@
     }
     renderAuthState();
   };
+  window.classicDirectMode = isApiKeyCompatibilityMode;
+  window.refreshImageExtras = () => {
+    const el = id => document.getElementById(id);
+    const route = getCurrentRoute();
+    const banana = route?.modelFamily === "nano-banana-3";
+    const animation = route?.id === "gpt-image-2.6-sunburst-osodm-1k";
+    el("bananaOptions").hidden = !banana;
+    el("animationOptions").hidden = !animation;
+    for (const id of ["gptOutputFormatPill", "gptOutputCompressionInput"]) {
+      const module = el(id)?.closest(".tech-module");
+      if (module) module.style.display = animation ? "none" : "";
+    }
+    for (const id of ["animationFrames", "animationDuration"])
+      el(id).disabled = el("animationFormat").value !== "gif";
+    const level = el("bananaThinking");
+    level.options[0].hidden = route?.line === "routek";
+    level.options[1].hidden = !level.options[0].hidden;
+    if (level.selectedOptions[0]?.hidden) level.value = "MEDIUM";
+    const bg = el("bananaBackground");
+    bg.disabled = route?.line === "directapi" && level.value === "LOW";
+    if (bg.disabled) bg.value = "AUTO";
+    const layers = el("bananaLayers");
+    layers.disabled = !banana || !refImages.length || getCurrentSelectedSize() === "8k";
+    if (layers.disabled) layers.checked = false;
+    el("layerPrice").textContent = route?.layerSurcharge ? "(+" + route.layerSurcharge + ")" : "";
+    syncClassicPriceUi();
+  };
+  document.querySelectorAll(".catalog-extra").forEach(row =>
+    row.addEventListener("change", window.refreshImageExtras));
   const renderCatalogUi = () => {
     renderModelMenu();
     renderLineMenu();
@@ -1442,7 +1489,7 @@
     if (typeof window.updateClassicGptSettingsUi === "function") {
       window.updateClassicGptSettingsUi();
     }
-    syncClassicPriceUi();
+    window.refreshImageExtras();
   };
   window.refreshClassicCatalogUi = renderCatalogUi;
   const loadClassicCatalogs = async () => {
@@ -1469,6 +1516,8 @@
       routes: Array.isArray(routesData.routes) ? routesData.routes.map(normalizeRoute) : [],
     };
 
+    const defaultSize = getCurrentModel()?.defaultSize || "2k";
+    document.getElementById("sizePill")?.setAttribute("data-selected-value", defaultSize.toUpperCase());
     renderCatalogUi();
   };
   const loadRegistrationStatus = async () => {

@@ -17,7 +17,7 @@ export type ImageModelSizeBehavior =
   | 'z-image-turbo';
 export type GptImageQuality = 'auto' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
-const GPT_IMAGE_MODEL_IDS = new Set(['gpt-image-2', 'gpt-image-2-all', 'gpt-image-2.5-sunburst']);
+const GPT_IMAGE_MODEL_IDS = new Set(['gpt-image-2', 'gpt-image-2-all', 'gpt-image-2.5-sunburst', 'gpt-image-2.6-sunburst']);
 const GPT_IMAGE_BASE_QUALITY_OPTIONS: GptImageQuality[] = ['auto', 'low', 'medium', 'high'];
 const GPT_IMAGE_EXTENDED_QUALITY_OPTIONS: GptImageQuality[] = [
   ...GPT_IMAGE_BASE_QUALITY_OPTIONS,
@@ -239,7 +239,9 @@ export const isGptImageModel = (modelId?: string): boolean =>
 export const getGptImageQualityOptions = (
   modelId?: string,
   imageLine?: string,
+  supported?: string[],
 ): GptImageQuality[] => {
+  if (supported?.length) return GPT_IMAGE_EXTENDED_QUALITY_OPTIONS.filter(q => supported.includes(q));
   const normalizedModelId = String(modelId || '').trim();
   const normalizedLine = String(imageLine || '').trim().toLowerCase();
   if (normalizedModelId === 'gpt-image-2.5-sunburst' && ['line2', 'line3'].includes(normalizedLine)) {

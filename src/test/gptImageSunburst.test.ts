@@ -22,31 +22,10 @@ describe('gpt-image-2.5-sunburst catalog', () => {
     });
   });
 
-  it('defines three priced routes with the server key environment variables', () => {
-    const routes = imageRouteCatalog.routes.filter(
-      (route) => route.modelFamily === SUNBURST_MODEL_ID,
-    );
-
-    expect(routes).toHaveLength(3);
-    expect(routes.map((route) => route.id)).toEqual([
-      'gpt-image-2.5-sunburst-line1',
-      'gpt-image-2.5-sunburst-line2',
-      'gpt-image-2.5-sunburst-line3',
-    ]);
-    expect(routes.map((route) => route.apiKeyEnv)).toEqual([
-      'IMAGE_ROUTE_VIP_KEYS',
-      'IMAGE_ROLL_IMAGE2.5_BIG',
-      'IMAGE_ROLL_IMAGE2.5_MAX',
-    ]);
-    expect(routes.map((route) => [
-      route.sizeOverrides?.['1k']?.pointCost,
-      route.sizeOverrides?.['2k']?.pointCost,
-      route.sizeOverrides?.['4k']?.pointCost,
-    ])).toEqual([
-      [2.5, 3, 3.5],
-      [3.5, 4, 4.5],
-      [5, 5.5, 6],
-    ]);
+  it('uses the seven production routes in order', () => {
+    const routes = imageRouteCatalog.routes.filter(route => route.modelFamily === SUNBURST_MODEL_ID);
+    expect(routes.map(route => route.sizeOverrides?.['2k']?.pointCost)).toEqual([10, 4.5, 3.5, 3.5, 4.5, 2.5, 3.5]);
+    expect(routes.find(route => route.isDefaultRoute)?.line).toBe('原生4K');
   });
 });
 

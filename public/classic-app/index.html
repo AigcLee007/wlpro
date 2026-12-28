@@ -20,7 +20,7 @@
         document.documentElement.classList.add("classic-vip-mode");
       }
     </script>
-    <link rel="stylesheet" href="/classic-app/style.css?v=classic_enterprise_brand_v2" />
+    <link rel="stylesheet" href="/classic-app/style.css?v=catalog_nb3_26_v1" />
   </head>
   <body>
     <div class="top-controls">
@@ -390,14 +390,14 @@
               </div>
 
               <div class="tech-module" id="sizeModule" title="画质尺寸">
-                <div class="pill-dropdown" id="sizePill" data-selected-value="1K">
+                <div class="pill-dropdown" id="sizePill" data-selected-value="2K">
                   <div class="pill-trigger" onclick="togglePill(event, 'sizePill')">
-                    <span class="trigger-label">1K (标准)</span>
+                    <span class="trigger-label">2K (高清)</span>
                     <span class="arrow">▼</span>
                   </div>
                   <div class="dropdown-menu">
-                    <div class="dropdown-item active" data-value="1K" onclick="selectPill('sizePill', this)">1K (标准)</div>
-                    <div class="dropdown-item" data-value="2K" onclick="selectPill('sizePill', this)">2K (高清)</div>
+                    <div class="dropdown-item" data-value="1K" onclick="selectPill('sizePill', this)">1K (标准)</div>
+                    <div class="dropdown-item active" data-value="2K" onclick="selectPill('sizePill', this)">2K (高清)</div>
                     <div class="dropdown-item" data-value="4K" onclick="selectPill('sizePill', this)">4K (超清)</div>
                   </div>
                 </div>
@@ -428,6 +428,18 @@
               <div class="current-price-total" id="currentPriceTotal">-- 🪙</div>
             </div>
 
+            <div class="params-row catalog-extra" id="bananaOptions" hidden>
+              <label>背景 <select id="bananaBackground"><option value="AUTO">自动</option><option value="OPAQUE">不透明</option><option value="TRANSPARENT">透明</option></select></label>
+              <label>推理强度 <select id="bananaThinking"><option>LOW</option><option>MINIMAL</option><option selected>MEDIUM</option><option>HIGH</option></select></label>
+              <label><input type="checkbox" id="bananaSearch"> 网页搜索</label>
+              <label title="需要参考图，8K 不支持分层"><input type="checkbox" id="bananaLayers"> 分层输出 <span id="layerPrice"></span></label>
+            </div>
+            <div class="params-row catalog-extra" id="animationOptions" hidden>
+              <label>格式 <select id="animationFormat"><option value="gif">GIF</option><option value="png">PNG</option></select></label>
+              <label>复杂度 <select id="animationComplexity"><option>auto</option><option>low</option><option>medium</option><option>high</option></select></label>
+              <label>帧数 <input type="number" id="animationFrames" min="2" max="16" value="9"></label>
+              <label>帧时长 ms <input type="number" id="animationDuration" min="20" max="2000" value="200"></label>
+            </div>
             <div class="params-row gpt-settings-row" id="gptImageSettingsRow" style="display:none;">
               <div class="tech-module" title="质量">
                 <div class="module-header">质量</div>
@@ -1042,8 +1054,8 @@
   </div>
 </div>
 
-    <script src="/classic-app/promptTags.js?v=classic_enterprise_brand_v2"></script>
-    <script src="/classic-app/script.js?v=classic_enterprise_brand_v2"></script>
-    <script src="/classic-app/unified-bridge.js?v=classic_enterprise_brand_v2"></script>
+    <script src="/classic-app/promptTags.js?v=catalog_nb3_26_v1"></script>
+    <script src="/classic-app/script.js?v=catalog_nb3_26_v1"></script>
+    <script src="/classic-app/unified-bridge.js?v=catalog_nb3_26_v1"></script>
   </body>
 </html>

@@ -82,15 +82,17 @@ export const useCanvasOperations = () => {
     if (node && node.src) {
       try {
         let href = node.src; let isBlob = false;
+        let isGif = /^(data:image\/gif)|\.gif($|[?#])/i.test(node.src);
         if (node.src.startsWith('http')) {
           const response = await fetch(node.src);
           const blob = await response.blob();
+          isGif ||= blob.type === 'image/gif';
           href = URL.createObjectURL(blob); isBlob = true;
         }
         const link = document.createElement('a');
         link.href = href;
         const isVideo = node.type === 'VIDEO' || node.src.toLowerCase().endsWith('.mp4') || node.src.toLowerCase().includes('format=mp4');
-        const ext = isVideo ? 'mp4' : 'png';
+        const ext = isVideo ? 'mp4' : isGif ? 'gif' : 'png';
         const filename = (node.prompt ? node.prompt.slice(0, 20).replace(/[^a-z0-9]/gi, '_').trim() : (isVideo ? 'video' : 'image')) + `_${node.id}.${ext}`;
         link.download = filename;
         document.body.appendChild(link); link.click(); document.body.removeChild(link);

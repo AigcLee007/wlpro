@@ -30,7 +30,7 @@ RUN npm ci --omit=dev
 COPY --from=builder /app/dist ./dist
 
 # Copy backend runtime files
-COPY server.cjs ./
+COPY server.cjs imageRequestPolicy.cjs gptImageAnimationPolicy.cjs visionaryImageApi.cjs ./
 COPY db.cjs ./
 COPY imageRouteStore.cjs ./
 COPY imageModelStore.cjs ./

@@ -196,7 +196,7 @@ const buildCatalogFromModels = (models, { includeInactive = false } = {}) => {
 
 let modelSchemaPromise = null;
 
-const ensureImageModelSchema = async () => {
+const ensureImageModelSchema = async ({ seed = true } = {}) => {
   if (!isMySqlConfigured()) return false;
 
   if (!modelSchemaPromise) {
@@ -239,6 +239,10 @@ const ensureImageModelSchema = async () => {
         `);
       }
 
+      // Existing installations switch catalogs explicitly with the migration script.
+      if (!seed) return;
+      const [existing] = await pool.execute("SELECT 1 FROM image_models LIMIT 1");
+      if (existing.length) return;
       await withTransaction(async (connection) => {
         const nowDb = toDbDateTime();
         const rows = buildStaticRows();
@@ -660,6 +664,7 @@ const deleteManagedImageModel = async (modelId) => {
 };
 
 module.exports = {
+  buildStaticRows,
   createManagedImageModel,
   deleteManagedImageModel,
   ensureImageModelSchema,

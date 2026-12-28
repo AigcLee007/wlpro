@@ -42,7 +42,7 @@ const routeSupportsImageEdit = (route: ImageRouteConfig) => {
   // Some production catalogs omit editPath even when image edit is supported.
   // For openai-image transport, treat active routes as editable by default.
   if (route.editPath) return true;
-  return route.transport === 'openai-image';
+  return route.transport === 'openai-image' || route.transport === 'gemini-native';
 };
 
 const normalizeModelText = (model: Partial<ImageModelConfig> = {}) =>
@@ -133,7 +133,7 @@ export const getEditableImageModels = ({
     return getImageRoutesByModelFamily(model.routeFamily).some((route) => {
       if (route.isActive === false) return false;
       if (!routeSupportsImageEdit(route)) return false;
-      return directKeyOnly ? route.allowUserApiKeyWithoutLogin === true : true;
+      return directKeyOnly ? route.allowUserApiKeyWithoutLogin === true : !route.directKeyOnly;
     });
   });
 
@@ -153,7 +153,7 @@ export const getEditableRoutesForModel = (
     .filter((route) => {
       if (route.isActive === false) return false;
       if (!routeSupportsImageEdit(route)) return false;
-      return directKeyOnly ? route.allowUserApiKeyWithoutLogin === true : true;
+      return directKeyOnly ? route.allowUserApiKeyWithoutLogin === true : !route.directKeyOnly;
     })
     .map((route) => {
       const sizeOptions = normalizeSizeOptions(model.id, route);

@@ -990,7 +990,7 @@ function parseAspectRatio(ratioText) {
 }
 
 function isClassicGptImageModel(modelId = imageModel) {
-  return ["gpt-image-2", "gpt-image-2.5-sunburst"].includes(String(modelId || "").trim());
+  return ["gpt-image-2", "gpt-image-2.5-sunburst", "gpt-image-2.6-sunburst"].includes(String(modelId || "").trim());
 }
 
 function getCurrentRefImageLimit(modelId = imageModel) {
@@ -1015,7 +1015,7 @@ function getClassicGptSettings() {
     const outputFormat = String(localStorage.getItem(GPT_IMAGE_OUTPUT_FORMAT_KEY) || GPT_IMAGE_DEFAULTS.outputFormat).trim().toLowerCase();
     const moderation = String(localStorage.getItem(GPT_IMAGE_MODERATION_KEY) || GPT_IMAGE_DEFAULTS.moderation).trim().toLowerCase();
     const qualityOptions = getClassicGptQualityOptions();
-    const normalizedQuality = qualityOptions.includes(quality) ? quality : GPT_IMAGE_DEFAULTS.quality;
+    const normalizedQuality = qualityOptions.includes(quality) ? quality : qualityOptions[0];
     if (normalizedQuality !== quality) {
       localStorage.setItem(GPT_IMAGE_QUALITY_KEY, normalizedQuality);
     }
@@ -1033,6 +1033,7 @@ function getClassicGptSettings() {
 function getClassicGptQualityOptions() {
   const route = getClassicSelectedRoute(getClassicModelConfig());
   const modelId = String(imageModel || "").trim();
+  if (route?.supportedQualities?.length) return route.supportedQualities;
   if (modelId === "gpt-image-2.5-sunburst" && ["line2", "line3"].includes(normalizeClassicLine(route?.line))) {
     return ["auto", "low", "medium", "high", "xhigh", "max"];
   }
@@ -1551,6 +1552,8 @@ window.selectPill = function(pillId, element, costLabel = null) {
   // 触发特定联动逻辑
   if (pillId === 'modelPill') {
     imageModel = val;
+    localStorage.removeItem('nb_line');
+    document.getElementById('sizePill')?.setAttribute('data-selected-value', (getClassicModelConfig(val)?.defaultSize || '2k').toUpperCase());
     localStorage.setItem('nb_image_model', val);
     renderClassicLineOptions(getClassicModelConfig(val));
     updateModelUI();
@@ -1712,7 +1715,7 @@ function getClassicModelLabel(model = {}) {
   const id = String(model?.id || "").trim();
   const label = String(model?.label || id || "模型").trim();
   if (id === "nano-banana") return `🍌🍌 ${label}`;
-  if (["gpt-image-2", "gpt-image-2.5-sunburst"].includes(id)) return `✨ ${label}`;
+  if (["gpt-image-2", "gpt-image-2.5-sunburst", "gpt-image-2.6-sunburst"].includes(id)) return `✨ ${label}`;
   return label;
 }
 
@@ -1739,7 +1742,7 @@ function getClassicModels() {
 
 function getClassicRoutes() {
   return Array.isArray(classicPricingCatalog?.routes)
-    ? classicPricingCatalog.routes.filter((route) => route?.isActive !== false)
+    ? classicPricingCatalog.routes.filter((route) => route?.isActive !== false && (window.classicDirectMode?.() ? route.allowUserApiKeyWithoutLogin : !route.directKeyOnly))
     : [];
 }
 
@@ -1885,7 +1888,8 @@ function selectClassicLineSilently(route) {
   localStorage.setItem("nb_line", storedLineValue);
 }
 
-function getClassicSizeOptions(model) {
+function getClassicSizeOptions(model, route = getClassicSelectedRoute(model)) {
+  if (route?.id === "gpt-image-2.6-sunburst-osodm-1k") return ["1k"];
   const raw = Array.isArray(model?.sizeOptions) && model.sizeOptions.length
     ? model.sizeOptions
     : [model?.defaultSize || "1k"];
@@ -1920,7 +1924,9 @@ function getClassicCurrentPricing() {
   const route = getClassicSelectedRoute(model);
   const size = getClassicCurrentSize(model);
   const quantity = getClassicQuantity();
-  const unitCost = getClassicRouteCost(route, size, model?.selectorCost || 0);
+  const layered = model?.id === "nano-banana-3" && document.getElementById("bananaLayers")?.checked;
+  const unitCost = getClassicRouteCost(route, size, model?.selectorCost || 0) +
+    (layered ? Number(route?.layerSurcharge || 0) : 0);
   return {
     model,
     route,
@@ -2004,7 +2010,7 @@ function renderPriceTable() {
     getClassicRoutesForModel(model)
       .filter((route) => lineFilter === PRICE_LINE_ALL || normalizeClassicLine(route.line) === lineFilter)
       .forEach((route) => {
-        rows.push({ model, route, sizes: getClassicSizeOptions(model) });
+        rows.push({ model, route, sizes: getClassicSizeOptions(model, route) });
       });
   });
 
@@ -2049,7 +2055,7 @@ function getClassicLowestPrices() {
   return getClassicModels()
     .map((model) => {
       const candidates = getClassicRoutesForModel(model).flatMap((route) =>
-        getClassicSizeOptions(model).map((size) => ({
+        getClassicSizeOptions(model, route).map((size) => ({
           model,
           route,
           size,
@@ -2807,7 +2813,7 @@ function updateRatioOptions(forceSelectSmart = false) {
 
 // --- 更新：参考图渲染 (支持点击放大) ---
 function renderThumbs() {
-  console.log("renderThumbs -> count:", refImages.length);
+  window.refreshImageExtras?.();
   const grid = document.getElementById("thumbGrid");
   const placeholder = document.getElementById("uploadPlaceholder");
   if (!grid) {
@@ -4365,7 +4371,7 @@ async function downloadSingleImg(src) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `NanoBanana_${Date.now()}.png`;
+    a.download = `NanoBanana_${Date.now()}.${blob.type === "image/gif" ? "gif" : "png"}`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);

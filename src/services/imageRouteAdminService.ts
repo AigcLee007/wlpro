@@ -47,6 +47,8 @@ export interface AdminImageRoutePayload {
   apiKeyEnv?: string;
   apiKey?: string;
   pointCost?: number;
+  supportedQualities?: string[];
+  layerSurcharge?: number;
   sizeOverrides?: ImageRouteSizeOverrideMap;
   sortOrder?: number;
   isActive?: boolean;

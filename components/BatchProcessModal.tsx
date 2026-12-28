@@ -16,7 +16,7 @@ import { parsePromptFile } from '../src/utils/fileParser';
 import { BatchProcessor, ProgressInfo, BatchTask } from '../src/utils/batchProcessor';
 import { generateImage, editImage } from '../services/geminiService';
 import { useSelectionStore } from '../src/store/selectionStore';
-import { getImageModelNameForRoute, getSelectedImageRoute } from '../src/config/imageRoutes';
+import { getImageModelNameForRoute, getImageRouteSizeOptions, getSelectedImageRoute } from '../src/config/imageRoutes';
 import { useImageRouteCatalog } from '../src/hooks/useImageRouteCatalog';
 import {
   getImageModelById,
@@ -57,7 +57,7 @@ const BatchProcessModal: React.FC<BatchProcessModalProps> = ({
 }) => {
   useImageRouteCatalog();
   useImageModelCatalog();
-  const { imageModel, imageLine } = useSelectionStore();
+  const { imageModel, imageLine, imageExtras: extras, gptImageQuality } = useSelectionStore();
   const [activeTab, setActiveTab] = useState<'T2I' | 'I2I'>('T2I');
   const [prompts, setPrompts] = useState<PromptItem[]>([]);
   const [refImages, setRefImages] = useState<string[]>([]);
@@ -77,7 +77,7 @@ const BatchProcessModal: React.FC<BatchProcessModalProps> = ({
     imageSize,
   });
   const normalizedImageSize = getNormalizedImageSizeForModel(imageModel, imageSize);
-  const sizeOptions = getImageModelSizeOptions(imageModel);
+  const sizeOptions = getImageRouteSizeOptions(selectedImageRoute, getImageModelSizeOptions(imageModel));
   const aspectRatioOptions = useMemo(() => {
     const baseOptions = ['1:1', '16:9', '9:16', '4:3', '3:4'];
     return Array.from(
@@ -86,9 +86,9 @@ const BatchProcessModal: React.FC<BatchProcessModalProps> = ({
   }, [imageModel]);
 
   useEffect(() => {
-    if (normalizedImageSize === imageSize) return;
-    setImageSize(normalizedImageSize);
-  }, [imageSize, normalizedImageSize]);
+    const next = sizeOptions.includes(normalizedImageSize) ? normalizedImageSize : sizeOptions[0];
+    if (next && next !== imageSize) setImageSize(next);
+  }, [imageSize, normalizedImageSize, sizeOptions]);
 
   const processorRef = useRef<BatchProcessor | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -146,6 +146,13 @@ const BatchProcessModal: React.FC<BatchProcessModalProps> = ({
     }
 
     try {
+      const fields = imageModel === 'nano-banana-3'
+        ? { image_background: extras.background, thinking_level: extras.thinking, google_search: extras.search,
+            layers: extras.layers && task.type !== 'T2I' && imageSize !== '8k' }
+        : selectedImageRoute.id === 'gpt-image-2.6-sunburst-osodm-1k'
+          ? { output_format: extras.gif ? 'gif' : 'png', frame_count: extras.frames,
+              frame_duration_ms: extras.duration, complexity: extras.complexity, quality: gptImageQuality }
+          : selectedImageRoute.supportedQualities?.length ? { quality: gptImageQuality } : {};
       const srcs =
         task.type === 'T2I'
           ? await generateImage(
@@ -158,7 +165,7 @@ const BatchProcessModal: React.FC<BatchProcessModalProps> = ({
               {
                 routeId: selectedImageRoute.id,
                 model: selectedImageModel,
-                modelId: imageModel,
+                modelId: imageModel, fields,
               },
             )
           : await editImage(
@@ -172,7 +179,7 @@ const BatchProcessModal: React.FC<BatchProcessModalProps> = ({
               {
                 routeId: selectedImageRoute.id,
                 model: selectedImageModel,
-                modelId: imageModel,
+                modelId: imageModel, fields,
               },
             );
 
@@ -181,6 +188,10 @@ const BatchProcessModal: React.FC<BatchProcessModalProps> = ({
       }
 
       onUpdateGeneration(generationId, srcs[0]);
+      if (fields.layers && srcs.length > 1) {
+        const ids = onInitGenerations(srcs.length - 1, task.prompt, aspectRatio, baseNode);
+        ids.forEach((id, i) => onUpdateGeneration(id, srcs[i+1]));
+      }
 
       if (typeof promptIndex === 'number') {
         updatePromptItem(promptIndex, { status: 'success', error: undefined });

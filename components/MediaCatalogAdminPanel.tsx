@@ -83,7 +83,7 @@ type VideoModelForm = AdminVideoModelPayload & {
   durationOptionsInput: string;
 };
 
-type ImageRouteSizeKey = '1k' | '2k' | '4k';
+type ImageRouteSizeKey = '1k' | '2k' | '4k' | '8k';
 
 type ImageRouteForm = AdminImageRoutePayload & {
   size1kUpstreamModel: string;
@@ -91,7 +91,9 @@ type ImageRouteForm = AdminImageRoutePayload & {
   size2kUpstreamModel: string;
   size2kPointCost: number;
   size4kUpstreamModel: string;
+  size8kUpstreamModel: string;
   size4kPointCost: number;
+  size8kPointCost: number;
 };
 
 type SelectionState = {
@@ -141,11 +143,12 @@ const buildLineLabel = (line: string, fallbackLabel?: string) => {
   if (String(line || '').trim().toLowerCase() === 'default') return 'Default Route';
   return String(fallbackLabel || '').trim() || 'Route';
 };
-const IMAGE_ROUTE_SIZE_KEYS: ImageRouteSizeKey[] = ['1k', '2k', '4k'];
+const IMAGE_ROUTE_SIZE_KEYS: ImageRouteSizeKey[] = ['1k', '2k', '4k', '8k'];
 const IMAGE_ROUTE_SIZE_FIELD_MAP = {
   '1k': { modelField: 'size1kUpstreamModel', costField: 'size1kPointCost' },
   '2k': { modelField: 'size2kUpstreamModel', costField: 'size2kPointCost' },
   '4k': { modelField: 'size4kUpstreamModel', costField: 'size4kPointCost' },
+  '8k': { modelField: 'size8kUpstreamModel', costField: 'size8kPointCost' },
 } as const;
 const getImageRouteSizeOverrideValue = (
   overrides: AdminImageRoutePayload['sizeOverrides'] | undefined,
@@ -159,8 +162,9 @@ const buildImageRouteSizeOverrides = (
     const { modelField, costField } = IMAGE_ROUTE_SIZE_FIELD_MAP[key];
     const upstreamModel = String(form[modelField] || '').trim();
     const pointCost = roundNonNegativePoint(form[costField], 0);
-    if (upstreamModel || pointCost > 0) {
-      next[key] = {};
+    const apiKeyEnv = form.sizeOverrides?.[key]?.apiKeyEnv?.trim();
+    if (upstreamModel || pointCost > 0 || apiKeyEnv) {
+      next[key] = apiKeyEnv ? { apiKeyEnv } : {};
       if (upstreamModel) {
         next[key]!.upstreamModel = upstreamModel;
       }
@@ -317,6 +321,7 @@ const createImageRouteForm = (route?: Partial<AdminImageRoute>, family = 'defaul
   const size1k = getImageRouteSizeOverrideValue(route?.sizeOverrides, '1k');
   const size2k = getImageRouteSizeOverrideValue(route?.sizeOverrides, '2k');
   const size4k = getImageRouteSizeOverrideValue(route?.sizeOverrides, '4k');
+  const size8k = getImageRouteSizeOverrideValue(route?.sizeOverrides, '8k');
   return {
     id: String(route?.id || '').trim(),
     label: String(route?.label || '').trim(),
@@ -327,8 +332,8 @@ const createImageRouteForm = (route?: Partial<AdminImageRoute>, family = 'defaul
     mode: route?.mode || 'async',
     baseUrl: String(route?.baseUrl || '').trim(),
     generatePath: String(route?.generatePath || '/v1/images/generations?async=true').trim(),
-    taskPath: String(route?.taskPath || '/v1/images/tasks/{taskId}').trim(),
-    editPath: String(route?.editPath || '/v1/images/edits?async=true').trim(),
+    taskPath: String(route?.taskPath ?? '/v1/images/tasks/{taskId}').trim(),
+    editPath: String(route?.editPath ?? '/v1/images/edits?async=true').trim(),
     chatPath: String(route?.chatPath || '').trim(),
     upstreamModel: String(route?.upstreamModel || '').trim(),
     useRequestModel: route?.useRequestModel === true,
@@ -337,12 +342,16 @@ const createImageRouteForm = (route?: Partial<AdminImageRoute>, family = 'defaul
     apiKey: '',
     pointCost: roundNonNegativePoint(route?.pointCost || 5, 0),
     sizeOverrides: route?.sizeOverrides,
+    supportedQualities: route?.supportedQualities || [],
+    layerSurcharge: route?.layerSurcharge ?? 0,
     size1kUpstreamModel: String(size1k.upstreamModel || '').trim(),
     size1kPointCost: roundNonNegativePoint(size1k.pointCost || 0, 0),
     size2kUpstreamModel: String(size2k.upstreamModel || '').trim(),
     size2kPointCost: roundNonNegativePoint(size2k.pointCost || 0, 0),
     size4kUpstreamModel: String(size4k.upstreamModel || '').trim(),
+    size8kUpstreamModel: String(size8k.upstreamModel || '').trim(),
     size4kPointCost: roundNonNegativePoint(size4k.pointCost || 0, 0),
+    size8kPointCost: roundNonNegativePoint(size8k.pointCost || 0, 0),
     sortOrder: Number(route?.sortOrder || 0),
     isActive: route?.isActive !== false,
     isDefaultRoute: route?.isDefaultRoute === true,
@@ -540,7 +549,7 @@ const MediaCatalogAdminPanel: React.FC<MediaCatalogAdminPanelProps> = ({ session
           label: imageRouteForm.label.trim() || buildLineLabel(imageRouteForm.line),
           description: imageRouteForm.description?.trim() || '',
           modelFamily: imageRouteForm.modelFamily.trim(),
-          line: imageRouteForm.line.trim().toLowerCase(),
+          line: imageRouteForm.line.trim(),
           baseUrl: imageRouteForm.baseUrl.trim(),
           generatePath: imageRouteForm.generatePath.trim(),
           taskPath: imageRouteForm.taskPath?.trim() || '',
@@ -1076,6 +1085,17 @@ const MediaCatalogAdminPanel: React.FC<MediaCatalogAdminPanelProps> = ({ session
           <div className="sm:col-span-2"><Input value={imageRouteForm.label} onChange={(e) => setImageRouteForm((prev) => ({ ...prev, label: e.target.value }))} placeholder="显示名称" /></div>
           <div className="sm:col-span-2"><Textarea value={imageRouteForm.description || ''} onChange={(e) => setImageRouteForm((prev) => ({ ...prev, description: e.target.value }))} placeholder="线路说明" /></div>
           <Input value={imageRouteForm.modelFamily} onChange={(e) => setImageRouteForm((prev) => ({ ...prev, modelFamily: e.target.value }))} placeholder="线路族（routeFamily）" />
+          {imageRouteForm.modelFamily === 'nano-banana-3' && <label>分层附加积分
+            <Input type="number" step="0.1" min="0" value={imageRouteForm.layerSurcharge ?? 0}
+              onChange={e => setImageRouteForm(prev => ({...prev, layerSurcharge: roundNonNegativePoint(e.target.value, 0)}))} />
+          </label>}
+          {imageRouteForm.modelFamily.startsWith('gpt-image-') && <div className="col-span-full flex flex-wrap gap-3">支持的质量
+            {['low','medium','high','xhigh','max'].map(q => <label key={q}>
+              <input type="checkbox" checked={imageRouteForm.supportedQualities?.includes(q) || false}
+                onChange={e => setImageRouteForm(prev => ({...prev, supportedQualities: e.target.checked
+                  ? [...(prev.supportedQualities || []), q] : prev.supportedQualities?.filter(v => v !== q)}))} /> {q}
+            </label>)}
+          </div>}
           <Input value={imageRouteForm.line} onChange={(e) => setImageRouteForm((prev) => ({ ...prev, line: e.target.value }))} placeholder="line1 / line2" />
           <Select value={imageRouteForm.transport} onChange={(e) => setImageRouteForm((prev) => ({ ...prev, transport: e.target.value as AdminImageRoutePayload['transport'] }))}><option value="openai-image">openai-image</option><option value="gemini-native">gemini-native</option></Select>
           <Select value={imageRouteForm.mode} onChange={(e) => setImageRouteForm((prev) => ({ ...prev, mode: e.target.value as AdminImageRoutePayload['mode'] }))}><option value="async">async</option><option value="sync">sync</option></Select>
@@ -1100,12 +1120,18 @@ const MediaCatalogAdminPanel: React.FC<MediaCatalogAdminPanelProps> = ({ session
               { key: '1k', label: '1K', modelField: 'size1kUpstreamModel', costField: 'size1kPointCost' },
               { key: '2k', label: '2K', modelField: 'size2kUpstreamModel', costField: 'size2kPointCost' },
               { key: '4k', label: '4K', modelField: 'size4kUpstreamModel', costField: 'size4kPointCost' },
+              { key: '8k', label: '8K', modelField: 'size8kUpstreamModel', costField: 'size8kPointCost' },
             ] as const).map((item) => (
               <div key={item.key} className="rounded-2xl border border-white/10 bg-black/10 p-3">
                 <div className="mb-3 flex items-center gap-2 text-sm font-medium text-emerald-100">
                   <SectionPill className="justify-center border-emerald-400/30 bg-emerald-400/10 text-emerald-100">{item.label}</SectionPill>
                   <span className="text-emerald-50/80">{item.label} -&gt; 模型 / 点数</span>
                 </div>
+                <Input placeholder="独立密钥环境变量（留空沿用线路）"
+                  value={imageRouteForm.sizeOverrides?.[item.key]?.apiKeyEnv || ''}
+                  onChange={e => setImageRouteForm(prev => ({ ...prev, sizeOverrides: {
+                    ...prev.sizeOverrides, [item.key]: { ...prev.sizeOverrides?.[item.key], apiKeyEnv: e.target.value }
+                  }}))} />
                 <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_140px]">
                   <div>
                     <div className="mb-1 text-xs text-emerald-50/70">调用模型</div>

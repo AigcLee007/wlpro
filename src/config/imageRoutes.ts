@@ -4,9 +4,10 @@ import { roundNonNegativePoint } from '../utils/pointFormat';
 
 export type ImageRouteTransport = 'openai-image' | 'gemini-native';
 export type ImageRouteMode = 'async' | 'sync';
-export type ImageRouteSizeKey = '1k' | '2k' | '4k';
+export type ImageRouteSizeKey = '1k' | '2k' | '4k' | '8k';
 
 export interface ImageRouteSizeOverrideConfig {
+  apiKeyEnv?: string;
   upstreamModel?: string;
   pointCost?: number;
 }
@@ -16,6 +17,9 @@ export type ImageRouteSizeOverrideMap = Partial<
 >;
 
 export interface ImageRouteConfig {
+  directKeyOnly?: boolean;
+  supportedQualities?: string[];
+  layerSurcharge?: number;
   id: string;
   label: string;
   description?: string;
@@ -63,7 +67,7 @@ const cleanUrl = (url: string) => url.replace(/\/$/, '');
 
 const normalizeSizeKey = (value?: string): ImageRouteSizeKey | '' => {
   const normalized = String(value || '').trim().toLowerCase();
-  return ['1k', '2k', '4k'].includes(normalized) ? (normalized as ImageRouteSizeKey) : '';
+  return ['1k', '2k', '4k', '8k'].includes(normalized) ? (normalized as ImageRouteSizeKey) : '';
 };
 
 const normalizeSizeOverrides = (
@@ -98,6 +102,9 @@ const normalizeSizeOverrides = (
 };
 
 const normalizeRoute = (route: Partial<ImageRouteConfig> = {}): ImageRouteConfig => ({
+  directKeyOnly: route.directKeyOnly === true,
+  supportedQualities: route.supportedQualities || [],
+  layerSurcharge: Number(route.layerSurcharge || 0),
   id: String(route.id || '').trim(),
   label: String(route.label || route.id || 'Route').trim(),
   description: String(route.description || '').trim(),
@@ -139,15 +146,7 @@ const normalizeCatalog = (
           return left.label.localeCompare(right.label);
         })
     : [];
-  const gptImage2CanonicalIds = new Set(['gpt-image-2-default', 'gpt-image-2-line2']);
-  const hasCanonicalGptImage2Routes = normalizedRoutes.some((route) =>
-    gptImage2CanonicalIds.has(route.id),
-  );
-  const routes = hasCanonicalGptImage2Routes
-    ? normalizedRoutes.filter(
-        (route) => route.modelFamily !== 'gpt-image-2' || gptImage2CanonicalIds.has(route.id),
-      )
-    : normalizedRoutes;
+  const routes = normalizedRoutes;
 
   const defaultRouteId =
     String(input?.defaultRouteId || '').trim() ||
@@ -306,7 +305,7 @@ export const getLowestCostImageRouteForModel = (
   const routeFamily = String(modelConfig?.routeFamily || 'default').trim() || 'default';
   const familyRoutes = getImageRoutesByModelFamily(routeFamily).filter((route) => {
     if (route.isActive === false) return false;
-    return directKeyOnly ? route.allowUserApiKeyWithoutLogin === true : true;
+    return directKeyOnly ? route.allowUserApiKeyWithoutLogin === true : !route.directKeyOnly;
   });
 
   if (familyRoutes.length === 0) return null;
@@ -348,7 +347,7 @@ export const getImageRouteOptions = (
 
   const familyRoutes = getImageRoutesByModelFamily(routeFamily).filter((route) => {
     if (route.isActive === false) return false;
-    return directKeyOnly ? route.allowUserApiKeyWithoutLogin === true : true;
+    return directKeyOnly ? route.allowUserApiKeyWithoutLogin === true : !route.directKeyOnly;
   });
   if (familyRoutes.length <= 1) {
     return [];
@@ -403,14 +402,10 @@ export const getImageRouteSizeOverride = (
 };
 
 export const getImageRoutePointCost = (
-  route?: ImageRouteConfig | null,
-  imageSize?: string,
+  route?: ImageRouteConfig | null, imageSize?: string, layers = false,
 ): number => {
-  const sizeOverride = getImageRouteSizeOverride(route, imageSize);
-  if (sizeOverride && Number.isFinite(sizeOverride.pointCost)) {
-    return roundNonNegativePoint(sizeOverride.pointCost, 0);
-  }
-  return roundNonNegativePoint(route?.pointCost || 0, 0);
+  const base = getImageRouteSizeOverride(route, imageSize)?.pointCost ?? route?.pointCost ?? 0;
+  return roundNonNegativePoint(base + (layers ? route?.layerSurcharge || 0 : 0), 0);
 };
 
 export const getImageRouteSizeOptions = (

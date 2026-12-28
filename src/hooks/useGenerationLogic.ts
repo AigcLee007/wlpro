@@ -25,6 +25,7 @@ const sanitizeFilename = (raw: string) =>
 
 const inferExt = (src: string, mime?: string) => {
     const lower = src.toLowerCase();
+    if (mime?.includes('gif') || lower.startsWith('data:image/gif') || lower.includes('.gif')) return 'gif';
     if (mime?.includes('webp') || lower.includes('.webp')) return 'webp';
     if (mime?.includes('jpeg') || mime?.includes('jpg') || lower.includes('.jpg') || lower.includes('.jpeg')) return 'jpg';
     return 'png';
@@ -73,7 +74,7 @@ const flushAutoDownloadQueue = async () => {
             triggerDownload(href, `${seq}_${filenameBase}_${item.id || Date.now()}.${ext}`);
             setTimeout(() => URL.revokeObjectURL(href), 1000);
         } else {
-            triggerDownload(item.src, `${seq}_${filenameBase}_${item.id || Date.now()}.png`);
+            triggerDownload(item.src, `${seq}_${filenameBase}_${item.id || Date.now()}.${inferExt(item.src)}`);
         }
         if (i < items.length - 1) {
             await new Promise((resolve) => setTimeout(resolve, 220));

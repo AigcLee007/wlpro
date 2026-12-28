@@ -1,3 +1,14 @@
+interface ImageExtras {
+  background: string;
+  thinking: string;
+  search: boolean;
+  layers: boolean;
+  gif: boolean;
+  frames: number;
+  duration: number;
+  complexity: string;
+}
+
 import { create } from 'zustand';
 import { immer } from 'zustand/middleware/immer';
 import { persist, type PersistStorage } from 'zustand/middleware';
@@ -35,6 +46,8 @@ interface SelectionStore {
   aspectRatio: string;
   customRatio: string;
   imageSize: string;
+  imageExtras: ImageExtras;
+  setImageExtras: (changes: Partial<ImageExtras>) => void;
   thinkingLevel: string;
   quantity: number;
   videoAspectRatio: string;
@@ -212,6 +225,9 @@ export const useSelectionStore = create<SelectionStore>()(
       aspectRatio: '16:9',
       customRatio: '',
       imageSize: '2k',
+      imageExtras: { background: 'AUTO', thinking: 'MEDIUM', search: false, layers: false,
+        gif: true, frames: 9, duration: 200, complexity: 'auto' },
+      setImageExtras: (changes) => set(state => { Object.assign(state.imageExtras, changes); }),
       thinkingLevel: 'none',
       quantity: 1,
       videoAspectRatio: '16:9',

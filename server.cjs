@@ -128,6 +128,9 @@ const logger = winston.createLogger({
 
 const app = express();
 const PORT = Number.parseInt(String(process.env.PORT || "3355"), 10);
+const { normalizeVisionaryImageRequest, extractVisionarySubmission, unwrapVisionaryTask } = require("./visionaryImageApi.cjs");
+const { validateImageRequest, requestedSize, unitCost } = require("./imageRequestPolicy.cjs");
+const { isGptImageAnimationRoute, getGptImageAnimationFields, normalizeAnimationSize } = require("./gptImageAnimationPolicy.cjs");
 const UPSTREAM_URL = "https://api.bltcy.ai";
 const TRUST_PROXY_HOPS = Number.parseInt(String(process.env.TRUST_PROXY_HOPS || "1"), 10);
 app.set("trust proxy", Number.isFinite(TRUST_PROXY_HOPS) && TRUST_PROXY_HOPS > 0 ? TRUST_PROXY_HOPS : 1);
@@ -150,6 +153,7 @@ const resolveImageRoute = async (routeId, { includeInactive = false } = {}) => {
     if (exactRoute && (includeInactive || exactRoute.isActive !== false)) {
       return exactRoute;
     }
+    return null;
   }
 
   const catalog = await getImageRouteCatalog({ includeInactive });
@@ -218,7 +222,7 @@ const toPublicImageRouteSizeOverrides = (overrides) => {
       rawValue?.pointCost !== null &&
       rawValue?.pointCost !== "";
     const pointCost = hasPointCost ? toPointNumber(rawValue.pointCost, 0) : null;
-    if (!["1k", "2k", "4k"].includes(key)) {
+    if (!["1k", "2k", "4k", "8k"].includes(key)) {
       return accumulator;
     }
     const entry = {};
@@ -241,6 +245,9 @@ const toPublicImageRoute = (route = {}) => ({
   line: String(route.line || "default").trim(),
   transport: String(route.transport || "openai-image").trim(),
   mode: String(route.mode || "async").trim(),
+  supportedQualities: route.supportedQualities || [],
+  layerSurcharge: route.layerSurcharge || 0,
+  directKeyOnly: route.directKeyOnly === true,
   requiresDataUriReferences: isVisionaryImageRoute(route),
   allowUserApiKeyWithoutLogin: route.allowUserApiKeyWithoutLogin === true,
   pointCost: toPointNumber(route.pointCost || 0),
@@ -275,11 +282,17 @@ const toPublicVideoRouteCatalog = (catalog = {}) => ({
 const getRouteAuthorization = (
   route,
   fallbackAuthorization,
-  { preferUserProvided = false } = {},
+  { preferUserProvided = false, sizeKey = "" } = {},
 ) => {
   const normalizedFallback = normalizeAuthorization(fallbackAuthorization);
   if (preferUserProvided && normalizedFallback) return normalizedFallback;
 
+  const sizeEnv = route?.sizeOverrides?.[sizeKey]?.apiKeyEnv;
+  if (sizeEnv) {
+    const sizeKeyAuth = normalizeAuthorization(process.env[sizeEnv]);
+    if (!sizeKeyAuth) throw new Error("Missing size-specific API key for " + route.id);
+    return sizeKeyAuth;
+  }
   const directApiKey = route?.apiKey ? normalizeAuthorization(route.apiKey) : "";
   if (directApiKey) return directApiKey;
 
@@ -287,7 +300,7 @@ const getRouteAuthorization = (
   const normalizedConfigured = normalizeAuthorization(configured);
   if (normalizedConfigured) return normalizedConfigured;
 
-  if (normalizedFallback) return normalizedFallback;
+  if (normalizedFallback && (allowsDirectUserApiKeyRoute(route) || route?.transport === "openai-video")) return normalizedFallback;
 
   const envName = route?.apiKeyEnv || "unknown";
   throw new Error(
@@ -300,9 +313,9 @@ const applyRoutePathTemplate = (template, params = {}) =>
   );
 const buildRouteUrl = (route, template, params = {}) =>
   `${trimTrailingSlash(route.baseUrl)}${applyRoutePathTemplate(template, params)}`;
-const buildImageTaskToken = (routeId, upstreamTaskId) =>
+const buildImageTaskToken = (routeId, upstreamTaskId, sizeKey) =>
   Buffer.from(
-    JSON.stringify({ routeId, upstreamTaskId }),
+    JSON.stringify({ routeId, upstreamTaskId, sizeKey }),
     "utf8",
   ).toString("base64url");
 const buildVideoTaskToken = (routeId, upstreamTaskId) =>
@@ -380,7 +393,7 @@ const scheduleLocalImageJobCleanup = (jobId) => {
 };
 const shouldRunSyncImageRouteInBackground = (route) =>
   String(route?.mode || "").trim().toLowerCase() === "sync" &&
-  BACKGROUND_SYNC_IMAGE_ROUTE_IDS.has(String(route?.id || "").trim());
+  (route?.modelFamily?.startsWith("gpt-image-") || BACKGROUND_SYNC_IMAGE_ROUTE_IDS.has(String(route?.id || "").trim()));
 const toImmediateImagePayload = (payload) => {
   const resultUrls = extractResultUrlsFromPayload(payload);
   return {
@@ -400,7 +413,7 @@ const createGeminiDataItems = (images = []) =>
   });
 const normalizeRouteSizeKey = (value = "") => {
   const normalized = String(value || "").trim().toLowerCase();
-  return ["1k", "2k", "4k"].includes(normalized) ? normalized : "";
+  return ["1k", "2k", "4k", "8k"].includes(normalized) ? normalized : "";
 };
 const getRequestedRouteSizeKey = (requestBody = {}) => {
   const rawSize =
@@ -492,8 +505,7 @@ const applyVisionaryImageCompat = (requestBody = {}) => {
   }
 };
 const getRoutePointCost = (route, quantity = 1, requestBody = {}) => {
-  const sizeOverride = getRouteSizeOverride(route, requestBody);
-  const pointCost = toPointNumber(sizeOverride?.pointCost ?? route?.pointCost ?? 0);
+  const pointCost = toPointNumber(unitCost(route, requestBody));
   return toPointNumber(Math.max(0, pointCost) * Math.max(1, Number(quantity || 1)), 0);
 };
 const resolveRequestedImageModel = async (requestBody = {}) => {
@@ -997,7 +1009,7 @@ const collectResultUrls = (value, bucket = []) => {
   });
 
   if (typeof value.b64_json === "string" && value.b64_json.trim()) {
-    bucket.push(`data:image/png;base64,${value.b64_json.trim()}`);
+    bucket.push(`data:${guessDataUriMimeType(value.b64_json.trim())};base64,${value.b64_json.trim()}`);
   }
 
   Object.keys(value).forEach((key) => {
@@ -1627,7 +1639,22 @@ const executeGeminiNativeGenerate = async ({
   logTag = "Gemini Generate",
 }) => {
   const { aspect_ratio, image_size, thinking_level, output_format } = requestBody;
-  const strictNativeConfig = requestBody.strict_native_config === true;
+  const requestedBackground =
+    requestBody.image_background ||
+    requestBody.background ||
+    requestBody.generationConfig?.imageConfig?.background ||
+    requestBody.generationConfig?.image_config?.background;
+  const requestedThinkingLevel =
+    thinking_level ||
+    requestBody.generationConfig?.thinkingConfig?.thinkingLevel ||
+    requestBody.generationConfig?.thinking_config?.thinking_level;
+  const requestedWebSearch = requestBody.google_search === true || requestBody.web_search === true ||
+    (Array.isArray(requestBody.tools) && requestBody.tools.some((tool) => tool?.googleSearch || tool?.google_search));
+  const wantsLayers = requestBody.layers === true;
+  const isRouteKRoute = String(route?.line || '').toLowerCase() === 'routek';
+  const isMouxiOfficialRoute = String(route?.line || '').toLowerCase() === 'mouxi-official';
+  const strictNativeConfig = requestBody.strict_native_config === true ||
+    Boolean(requestedBackground || requestedThinkingLevel || requestedWebSearch || wantsLayers);
   const model = getRouteModelName(route, requestBody, "gemini-3-pro-image-preview");
 
   let prompt = requestBody.prompt;
@@ -1697,6 +1724,9 @@ const executeGeminiNativeGenerate = async ({
     };
   };
 
+  if (requestBody.mask) {
+    prompt += "\n最后一张图是编辑蒙版，请只修改蒙版标记的区域，其余区域保持不变。";
+  }
   const camelParts = [{ text: prompt }];
   const snakeParts = [{ text: prompt }];
   const seenImageParts = new Set();
@@ -1753,6 +1783,8 @@ const executeGeminiNativeGenerate = async ({
     });
   }
 
+  if (requestBody.mask) appendImagePart(requestBody.mask);
+
   const finalImageSize = (
     requestBody.image_size ||
     requestBody.imageSize ||
@@ -1775,38 +1807,102 @@ const executeGeminiNativeGenerate = async ({
     1;
   const normalizedAspectRatio = finalAspectRatio === "Smart" ? "1:1" : finalAspectRatio;
   const endpoint = buildRouteUrl(route, route.generatePath, { model });
-  const authorization = getRouteAuthorization(route, fallbackAuthorization);
+  const authorization = getRouteAuthorization(route, fallbackAuthorization, {sizeKey: requestedSize(requestBody)});
   const buildGeminiBodies = (resolvedImageSize) => {
+    const imageConfig = {
+      aspectRatio: normalizedAspectRatio,
+      imageSize: resolvedImageSize,
+    };
+    if (requestedBackground && !isRouteKRoute && !isMouxiOfficialRoute) {
+      imageConfig.background = String(requestedBackground).trim().toUpperCase();
+    }
+    if (isRouteKRoute && (wantsLayers || requestedBackground === 'TRANSPARENT')) {
+      imageConfig.imageOutputOptions = { mimeType: 'image/png' };
+    }
+    const routeKBackgroundPrompt = isRouteKRoute && !wantsLayers
+      ? requestedBackground === 'TRANSPARENT'
+        ? '背景必须透明，使用真正的透明 Alpha 通道，不要添加棋盘格、纯色底或其他背景。'
+        : requestedBackground === 'OPAQUE'
+          ? '背景必须是不透明的，不要输出透明 Alpha 通道。'
+          : ''
+      : '';
+    const routeKPrompt = [
+      prompt,
+      routeKBackgroundPrompt,
+      wantsLayers ? requestedBackground === 'TRANSPARENT'
+        ? '背景必须透明。将参考图拆分成多张同尺寸、保留原始画布和元素位置的独立前景图层，每个图层单独输出为带 Alpha 通道的 PNG，不要生成不透明背景层，也不要合成为单张图片。'
+        : '将参考图拆分成多张同尺寸、保留原始画布和元素位置的独立图层。按从后到前顺序先输出一张移除前景对象并补全后的不透明背景，再将每个前景元素分别输出为一张 PNG 透明背景图。每个图层单独作为一张图片返回，不要把图层合成为单张图片。'
+        : '',
+    ].filter(Boolean).join('\n\n');
+    const routeKParts = isRouteKRoute && (wantsLayers || routeKBackgroundPrompt)
+      ? [...camelParts.slice(1), { text: routeKPrompt }]
+      : camelParts;
+    const routeKSnakeParts = isRouteKRoute && (wantsLayers || routeKBackgroundPrompt)
+      ? [...snakeParts.slice(1), { text: routeKPrompt }]
+      : snakeParts;
     const camelBody = {
-      contents: [{ role: "user", parts: camelParts }],
+      contents: [{ role: "user", parts: routeKParts }],
       generationConfig: {
-        responseModalities:
-          output_format === "IMAGE_ONLY" ? ["IMAGE"] : ["IMAGE", "TEXT"],
+        responseModalities: isRouteKRoute
+          ? ["TEXT", "IMAGE"]
+          : output_format === "IMAGE_ONLY" ? ["IMAGE"] : ["IMAGE", "TEXT"],
         candidateCount,
-        imageConfig: {
-          aspectRatio: normalizedAspectRatio,
-          imageSize: resolvedImageSize,
-        },
+        imageConfig,
       },
     };
 
-    if (thinking_level) {
+    if (requestedThinkingLevel) {
+      const normalizedThinkingLevel = String(requestedThinkingLevel).trim().toUpperCase();
       camelBody.generationConfig.thinkingConfig = {
-        thinkingLevel: String(thinking_level).toUpperCase(),
+        thinkingLevel: isMouxiOfficialRoute
+          ? normalizedThinkingLevel === 'LOW' || normalizedThinkingLevel === 'MINIMAL'
+            ? 'minimal'
+            : normalizedThinkingLevel.toLowerCase()
+          : normalizedThinkingLevel,
       };
+    }
+    if (wantsLayers && !isRouteKRoute) camelBody.layers = true;
+    if (requestedWebSearch) camelBody.tools = [{ googleSearch: {} }];
+    if (isMouxiOfficialRoute && requestedBackground && requestedBackground !== 'AUTO') {
+      camelBody.transparentBackground = String(requestedBackground).trim().toUpperCase() === 'TRANSPARENT';
+      camelBody.background = String(requestedBackground).trim().toUpperCase() === 'TRANSPARENT' ? 'transparent' : 'opaque';
+    }
+    if (isMouxiOfficialRoute && wantsLayers) {
+      delete camelBody.layers;
+      camelBody.layer_decomposition = true;
+      camelBody.layer_decomposition_options = {};
     }
 
     const snakeBody = {
-      contents: [{ role: "user", parts: snakeParts }],
+      contents: [{ role: "user", parts: routeKSnakeParts }],
       generationConfig: {
-        response_modalities:
-          output_format === "IMAGE_ONLY" ? ["IMAGE"] : ["IMAGE", "TEXT"],
+        response_modalities: isRouteKRoute
+          ? ["TEXT", "IMAGE"]
+          : output_format === "IMAGE_ONLY" ? ["IMAGE"] : ["IMAGE", "TEXT"],
         candidate_count: candidateCount,
         image_config: {
           aspect_ratio: normalizedAspectRatio,
           image_size: resolvedImageSize,
+          ...(requestedBackground && !isRouteKRoute && !isMouxiOfficialRoute ? { background: String(requestedBackground).trim().toUpperCase() } : {}),
+          ...(isRouteKRoute && (wantsLayers || requestedBackground === 'TRANSPARENT') ? { image_output_options: { mime_type: 'image/png' } } : {}),
         },
+        ...(requestedThinkingLevel ? {
+          thinking_config: {
+            thinking_level: isMouxiOfficialRoute && String(requestedThinkingLevel).trim().toUpperCase() === 'LOW'
+              ? 'minimal'
+              : String(requestedThinkingLevel).trim().toLowerCase(),
+          },
+        } : {}),
       },
+      ...(requestedWebSearch ? { tools: [{ google_search: {} }] } : {}),
+      ...(isMouxiOfficialRoute && requestedBackground && requestedBackground !== 'AUTO' ? {
+        transparent_background: String(requestedBackground).trim().toUpperCase() === 'TRANSPARENT',
+        background: String(requestedBackground).trim().toUpperCase() === 'TRANSPARENT' ? 'transparent' : 'opaque',
+      } : {}),
+      ...(wantsLayers ? isMouxiOfficialRoute
+        ? { layer_decomposition: true, layer_decomposition_options: {} }
+        : { layers: true }
+        : {}),
     };
 
     const debugBody = JSON.parse(JSON.stringify(camelBody));
@@ -3115,6 +3211,7 @@ const GPT_IMAGE2_REQUEST_MODELS = new Set([
   "gpt-image-2",
   "gpt-image-2-all",
   "gpt-image-2.5-sunburst",
+  "gpt-image-2.6-sunburst",
 ]);
 
 const isGptImage2RequestModel = (model = "") =>
@@ -3219,7 +3316,7 @@ const normalizeGptImage2RequestSize = (size, ratio = "1:1") => {
 };
 
 // ==================== Image Generation ====================
-app.post("/api/generate", generateLimiter, async (req, res) => {
+const handleImageGeneration = async (req, res) => {
   let billingAccount = null;
   let billingCharge = null;
   let localTaskId = null;
@@ -3229,12 +3326,14 @@ app.post("/api/generate", generateLimiter, async (req, res) => {
     const fallbackAuthorization = req.headers["authorization"];
     const requestBody = { ...(req.body || {}) };
     const uiMode = normalizeGenerationUiMode(requestBody.uiMode);
-    const route = await resolveImageRoute(requestBody.routeId);
+    const route = req.imageRoute || await resolveImageRoute(requestBody.routeId);
     const requestedImageModel = await resolveRequestedImageModel(requestBody);
     const useUserProvidedApiKey = shouldUseUserProvidedApiKey(
       route,
       fallbackAuthorization,
     );
+    try { validateImageRequest(route, requestBody, useUserProvidedApiKey); }
+    catch (error) { return res.status(400).json({ error: error.message }); }
     const shouldUseBilling = !useUserProvidedApiKey;
     if (!route) {
       return sendUserFacingGenerationError(res, 400, new Error("图片线路不存在或已停用，请联系管理员"));
@@ -3503,12 +3602,7 @@ app.post("/api/generate", generateLimiter, async (req, res) => {
         );
       } catch (error) {
         const normalizedError = normalizeGenerationError(error);
-        if (shouldUseBilling && billingCharge?.chargeId) {
-          await refundPoints(billingAccount.accountId, billingCharge.chargeId, {
-            reason: "request_failed",
-            routeId: route.id,
-          });
-        }
+        // The outer generation handler refunds the reservation once.
         await completeGenerationRecordFailureSafe({
           recordId: generationRecord?.id,
           errorMessage: normalizedError.error,
@@ -3528,6 +3622,7 @@ app.post("/api/generate", generateLimiter, async (req, res) => {
     }
 
     const userKey = getRouteAuthorization(route, fallbackAuthorization, {
+      sizeKey: requestedSize(requestBody),
       preferUserProvided: useUserProvidedApiKey,
     });
     const isGrokModel = requestBody.model?.startsWith("grok");
@@ -3675,6 +3770,7 @@ app.post("/api/generate", generateLimiter, async (req, res) => {
 
     if (isGptImage2RequestModel(requestBody.model)) {
       const gptImage2Size = requestBody.size || requestBody.image_size;
+      requestBody.image_size ||= requestedSize(requestBody);
       if (gptImage2Size) {
         requestBody.size = normalizeGptImage2RequestSize(
           gptImage2Size,
@@ -3720,7 +3816,8 @@ app.post("/api/generate", generateLimiter, async (req, res) => {
           model: requestBody.model,
         });
 
-    let finalRequestBody = requestBody;
+    let finalRequestBody = isVisionaryImageRoute(route) && route.taskPath
+      ? normalizeVisionaryImageRequest(requestBody) : requestBody;
     if (shouldUseChatSyncEndpoint) {
       finalRequestBody = {
         model: requestBody.model,
@@ -3737,6 +3834,10 @@ app.post("/api/generate", generateLimiter, async (req, res) => {
         moderation: requestBody.moderation || "auto",
       };
 
+      if (isGptImageAnimationRoute(route)) {
+        Object.assign(finalRequestBody, getGptImageAnimationFields(route, requestBody));
+        finalRequestBody.size = normalizeAnimationSize(finalRequestBody.size);
+      }
       if (requestBody.n) finalRequestBody.n = requestBody.n;
       if (
         requestBody.output_format &&
@@ -3827,8 +3928,8 @@ app.post("/api/generate", generateLimiter, async (req, res) => {
           let settledStatus = extractResultStatus(settledPayload);
           let resultUrls = extractResultUrlsFromPayload(settledPayload);
           const upstreamTaskId =
-            settledPayload?.id ||
             settledPayload?.task_id ||
+            settledPayload?.id ||
             settledPayload?.data?.task_id;
 
           if (
@@ -3838,11 +3939,16 @@ app.post("/api/generate", generateLimiter, async (req, res) => {
           ) {
             const startedAt = Date.now();
             while (Date.now() - startedAt < 10 * 60 * 1000) {
-              const record = await fetchVisionaryRecordById({
-                route,
-                authorization: userKey,
-                upstreamTaskId,
-              });
+              const record = route.taskPath
+                ? (await axios.get(buildRouteUrl(route, route.taskPath, {taskId:upstreamTaskId}), {
+                    headers:{Authorization:userKey}, timeout:15000, httpsAgent:SHARED_HTTPS_AGENT,
+                  })).data
+                : isVisionaryImageRoute(route)
+                  ? await fetchVisionaryRecordById({ route, authorization:userKey, upstreamTaskId })
+                  : null;
+              if (!record && !route.taskPath && !isVisionaryImageRoute(route)) {
+                throw new Error("Missing task query path for image route");
+              }
               if (record) {
                 settledPayload = record;
                 settledStatus = extractResultStatus(record);
@@ -4058,7 +4164,7 @@ app.post("/api/generate", generateLimiter, async (req, res) => {
         syncUpstreamTaskId &&
         ["PROCESSING", "PENDING", "RUNNING", "QUEUED", "IN_PROGRESS"].includes(syncUpstreamStatus);
       if (shouldTreatSyncAsPendingTask) {
-        localTaskId = buildImageTaskToken(route.id, syncUpstreamTaskId);
+        localTaskId = buildImageTaskToken(route.id, syncUpstreamTaskId, requestedSize(requestBody));
         if (shouldUseBilling) {
           await registerPendingTask(localTaskId, {
             accountId: billingAccount.accountId,
@@ -4212,12 +4318,13 @@ app.post("/api/generate", generateLimiter, async (req, res) => {
     }
 
     const upstreamTaskId =
+      (isVisionaryImageRoute(route) && extractVisionarySubmission(response.data).taskId) ||
       response.data?.id ||
       response.data?.task_id ||
       response.data?.data?.task_id;
 
     if (upstreamTaskId) {
-      localTaskId = buildImageTaskToken(route.id, upstreamTaskId);
+      localTaskId = buildImageTaskToken(route.id, upstreamTaskId, requestedSize(requestBody));
       if (shouldUseBilling) {
         await registerPendingTask(localTaskId, {
           accountId: billingAccount.accountId,
@@ -4312,8 +4419,8 @@ app.post("/api/generate", generateLimiter, async (req, res) => {
     });
     respondWithUserFacingGenerationError(res, error, 500);
   }
-});
-app.post("/api/edit", generateLimiter, async (req, res) => {
+};
+const handleImageEdit = async (req, res) => {
   let billingAccount = null;
   let billingCharge = null;
   let localTaskId = null;
@@ -4321,15 +4428,15 @@ app.post("/api/edit", generateLimiter, async (req, res) => {
   try {
     const fallbackAuthorization = req.headers["authorization"];
     const requestBody = { ...(req.body || {}) };
-    const requestedRoute = await resolveImageRoute(requestBody.routeId);
+    const requestedRoute = req.imageRoute || await resolveImageRoute(requestBody.routeId);
     const requestedImageModel = await resolveRequestedImageModel(requestBody);
-    const route = requestedRoute?.editPath
-      ? requestedRoute
-      : await resolveImageRoute(undefined);
+    const route = requestedRoute;
     const useUserProvidedApiKey = shouldUseUserProvidedApiKey(
       route,
       fallbackAuthorization,
     );
+    try { validateImageRequest(route, requestBody, useUserProvidedApiKey); }
+    catch (error) { return res.status(400).json({ error: error.message }); }
     const shouldUseBilling = !useUserProvidedApiKey;
 
     if (!route) {
@@ -4352,6 +4459,7 @@ app.post("/api/edit", generateLimiter, async (req, res) => {
 
     if (isGptImage2RequestModel(requestBody.model)) {
       const gptImage2Size = requestBody.size || requestBody.image_size;
+      requestBody.image_size ||= requestedSize(requestBody);
       if (gptImage2Size) {
         requestBody.size = normalizeGptImage2RequestSize(
           gptImage2Size,
@@ -4413,6 +4521,12 @@ app.post("/api/edit", generateLimiter, async (req, res) => {
 
     const isGptImage2Edit = isGptImage2RequestModel(requestBody.model);
     if (isGptImage2Edit) {
+      if (isGptImageAnimationRoute(route)) {
+        requestBody.size = normalizeAnimationSize(requestBody.size);
+        const {output_format, ...fields} = getGptImageAnimationFields(route, requestBody);
+        requestBody.output_format = output_format;
+        for (const [key, value] of Object.entries(fields)) formData.append(key, String(value));
+      }
       if (requestBody.size) formData.append("size", requestBody.size);
       if (requestBody.quality) formData.append("quality", requestBody.quality);
       if (requestBody.output_format) formData.append("output_format", requestBody.output_format);
@@ -4440,7 +4554,7 @@ app.post("/api/edit", generateLimiter, async (req, res) => {
       if (requestBody.image_size) formData.append("image_size", requestBody.image_size);
       if (requestBody.aspect_ratio) formData.append("aspect_ratio", requestBody.aspect_ratio);
       if (requestBody.image) {
-        appendImageField(formData, "image", requestBody.image, 0);
+        [requestBody.image].flat().forEach((image, i) => appendImageField(formData, "image", image, i));
       }
     }
 
@@ -4455,6 +4569,7 @@ app.post("/api/edit", generateLimiter, async (req, res) => {
     }
 
     const authorization = getRouteAuthorization(route, fallbackAuthorization, {
+      sizeKey: requestedSize(requestBody),
       preferUserProvided: useUserProvidedApiKey,
     });
     if (shouldUseBilling) {
@@ -4659,7 +4774,7 @@ app.post("/api/edit", generateLimiter, async (req, res) => {
       response.data?.data?.task_id;
 
     if (upstreamTaskId) {
-      localTaskId = buildImageTaskToken(route.id, upstreamTaskId);
+      localTaskId = buildImageTaskToken(route.id, upstreamTaskId, requestedSize(requestBody));
       if (shouldUseBilling) {
         await registerPendingTask(localTaskId, {
           accountId: billingAccount.accountId,
@@ -4726,7 +4841,22 @@ app.post("/api/edit", generateLimiter, async (req, res) => {
     console.error("[Edit] Error:", error.message);
     respondWithUserFacingGenerationError(res, error, 500);
   }
-});
+};
+
+const dispatchImageRequest = async (req, res) => {
+  try {
+    const route = await resolveImageRoute(req.body?.routeId);
+    if (!route) return res.status(400).json({ error: "所选线路不可用" });
+    req.imageRoute = route;
+    const hasImage = !!req.body?.image || req.body?.images?.length > 0;
+    if (req.path === "/api/edit" && !hasImage) return res.status(400).json({error: "编辑需要参考图"});
+    if (route.editPath && hasImage) return handleImageEdit(req, res);
+    return handleImageGeneration(req, res);
+  } catch (error) {
+    return respondWithUserFacingGenerationError(res, error, 500);
+  }
+};
+app.post(["/api/generate", "/api/edit"], generateLimiter, dispatchImageRequest);
 app.get("/api/proxy/image", async (req, res) => {
   const imageUrl = req.query.url;
   if (!imageUrl) return res.status(400).send("Url is required");
@@ -4869,11 +4999,12 @@ const pollImageTaskAndSettle = async ({
   }
 
   const authorization = getRouteAuthorization(route, fallbackAuthorization, {
+    sizeKey: decodedTask?.sizeKey,
     preferUserProvided: preferUserProvidedAuth && shouldUseUserProvidedApiKey(route, fallbackAuthorization),
   });
   let responseData = null;
 
-  if (isVisionaryImageRoute(route)) {
+  if (isVisionaryImageRoute(route) && !route.taskPath) {
     if (String(upstreamTaskId).startsWith("local-")) {
       return {
         id: normalizedTaskId,
@@ -4918,7 +5049,7 @@ const pollImageTaskAndSettle = async ({
         }),
       { retries: 2, delayMs: 350, label: `task-poll-${route.id}` },
     );
-    responseData = response.data;
+    responseData = isVisionaryImageRoute(route) ? unwrapVisionaryTask(response.data) : response.data;
   }
 
   const taskStatus = extractResultStatus(responseData);
@@ -5070,6 +5201,8 @@ app.post("/api/gemini/generate", generateLimiter, async (req, res) => {
       return sendUserFacingGenerationError(res, 400, new Error("Gemini 图片线路不存在、已停用或不支持当前请求，请联系管理员"));
     }
 
+    try { validateImageRequest(route, requestBody, false); }
+    catch (error) { return res.status(400).json({ error: error.message }); }
     billingAccount = await requireBillingAccount(req);
     const pointCost = getRoutePointCost(route, requestBody.n, requestBody);
     chargeRouteId = route.id;
@@ -6163,7 +6296,8 @@ app.get("/{*splat}", (req, res) => {
   res.sendFile(path.join(__dirname, "dist", "index.html"));
 });
 
-app.listen(PORT, () => {
+module.exports = app;
+if (require.main === module) app.listen(PORT, () => {
   console.log(`Backend server running on http://localhost:${PORT}`);
   console.log(`   Upstream API: ${UPSTREAM_URL}`);
   startBackgroundTaskSettlement();

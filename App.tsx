@@ -347,7 +347,7 @@ const App: React.FC = () => {
         .trim();
 
       const isVideo = src.toLowerCase().endsWith(".mp4");
-      const ext = isVideo ? "mp4" : "png";
+      const ext = isVideo ? "mp4" : /^(data:image\/gif)|\.gif($|[?#])/i.test(src) ? "gif" : "png";
       const filename = `${cleanPrompt || "image"}_${id || Date.now()}.${ext}`;
 
       try {
@@ -371,7 +371,7 @@ const App: React.FC = () => {
           const href = URL.createObjectURL(blob);
           const link = document.createElement("a");
           link.href = href;
-          link.download = filename;
+          link.download = blob.type === "image/gif" ? filename.replace(/\.png$/, ".gif") : filename;
           document.body.appendChild(link);
           link.click();
           document.body.removeChild(link);

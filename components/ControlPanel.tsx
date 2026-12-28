@@ -142,7 +142,7 @@ const ControlPanel: React.FC<ControlPanelProps> = React.memo(({ onInitGeneration
     gptImageOutputCompression,
     gptImageModeration,
     grokReferenceMode,
-    thinkingLevel, setThinkingLevel
+    imageExtras: extras, thinkingLevel, setThinkingLevel
   } = useSelectionStore();
 
   // Auto-clear error when switching modes or models
@@ -865,7 +865,7 @@ const ControlPanel: React.FC<ControlPanelProps> = React.memo(({ onInitGeneration
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    console.log("Submit triggered", { prompt, apiKey });
+
     if (!prompt.trim()) {
       setError("请输入提示词");
       return;
@@ -932,7 +932,7 @@ const ControlPanel: React.FC<ControlPanelProps> = React.memo(({ onInitGeneration
     const shouldUseGeminiNativeSync =
       shouldUseGeminiNative &&
       String(selectedImageRoute.mode || '').trim().toLowerCase() === 'sync';
-    if (shouldUseGeminiNativeSync) {
+    if (shouldUseGeminiNativeSync && imageModel !== 'nano-banana-3') {
       effectiveRatio = normalizeLine2Ratio(effectiveRatio);
     }
     const geminiNativePayloadFields = shouldUseGeminiNative
@@ -983,6 +983,10 @@ const ControlPanel: React.FC<ControlPanelProps> = React.memo(({ onInitGeneration
         routeId: selectedImageRoute.id,
       };
 
+      if (selectedImageRoute.id === 'gpt-image-2.6-sunburst-osodm-1k') {
+        return { ...payload, output_format: extras.gif ? 'gif' : 'png', complexity: extras.complexity,
+          frame_count: extras.frames, frame_duration_ms: extras.duration };
+      }
       if (gptImageOutputFormat !== 'png' && gptImageOutputCompression !== null) {
         payload.output_compression = Math.max(0, Math.min(100, gptImageOutputCompression));
       }
@@ -1132,6 +1136,11 @@ const ControlPanel: React.FC<ControlPanelProps> = React.memo(({ onInitGeneration
               aspect_ratio: effectiveRatio,
               image_size: mapSize(imageSize),
               routeId: selectedImageRoute.id,
+              ...(imageModel === 'nano-banana-3' ? {
+                image_background: extras.background, thinking_level: extras.thinking,
+                google_search: extras.search, output_format: 'IMAGE_ONLY',
+                layers: extras.layers && imageSize.toLowerCase() !== '8k' && parts.length > 1,
+              } : {}),
               strict_native_config: true,
               n: quantity,
               contents: [
@@ -1183,6 +1192,9 @@ const ControlPanel: React.FC<ControlPanelProps> = React.memo(({ onInitGeneration
             }
 
             if (generatedImages.length > 0) {
+              if (payload.layers && generatedImages.length > placeholderIds.length) {
+                placeholderIds.push(...onInitGenerations(generatedImages.length - placeholderIds.length, currentPrompt, effectiveRatio));
+              }
               generatedImages.forEach((imgData, idx) => {
                 if (placeholderIds[idx]) {
                   onUpdateGeneration(placeholderIds[idx], imgData);
@@ -2308,13 +2320,13 @@ const ControlPanel: React.FC<ControlPanelProps> = React.memo(({ onInitGeneration
                 isGenerating ||
                 isCheckingGenerationAccess ||
                 !hasUnlockedGenerationAccess ||
-                (!prompt.trim() && toolMode !== ToolMode.INPAINT)
+                !prompt.trim()
               }
               className={`w-full ${isMobile ? 'py-3.5 rounded-xl text-base min-h-[50px]' : 'py-2.5 rounded-lg text-sm'} font-medium flex items-center justify-center gap-2 transition-all touch-manipulation active:scale-[0.98] ${
                 isGenerating ||
                 isCheckingGenerationAccess ||
                 !hasUnlockedGenerationAccess ||
-                (!prompt.trim() && toolMode !== ToolMode.INPAINT)
+                !prompt.trim()
                   ? 'bg-gray-700 text-gray-500 cursor-not-allowed'
                   : 'bg-linear-to-r from-purple-600 to-blue-600 hover:from-purple-500 hover:to-blue-500 text-white shadow-lg'
               }`}
@@ -2327,8 +2339,8 @@ const ControlPanel: React.FC<ControlPanelProps> = React.memo(({ onInitGeneration
                 <><ShieldCheck size={16} />请先登录或验证 Key</>
               ) : (
                 <>
-                  {toolMode === ToolMode.INPAINT ? <Zap size={16} /> : (isVideoMode ? <Film size={16} /> : <Wand2 size={16} />)}
-                  {toolMode === ToolMode.INPAINT ? '开始图片编辑' : (isVideoMode ? '立即生成视频' : '立即开始创作')}
+                  {(isVideoMode ? <Film size={16} /> : <Wand2 size={16} />)}
+                  {(isVideoMode ? '立即生成视频' : '立即开始创作')}
                 </>
               )}
             </button>

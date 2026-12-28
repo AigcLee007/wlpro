@@ -41,7 +41,7 @@ const parsePoint = (value, fallback = 0) => toNonNegativePoint(value, fallback);
 const trimTrailingSlash = (value = "") => trimToString(value).replace(/\/+$/, "");
 const normalizeSizeKey = (value = "") => {
   const normalized = trimToString(value).toLowerCase();
-  return ["1k", "2k", "4k"].includes(normalized) ? normalized : "";
+  return ["1k", "2k", "4k", "8k"].includes(normalized) ? normalized : "";
 };
 const normalizeSizeOverrides = (value) => {
   let source = value;
@@ -74,13 +74,14 @@ const normalizeSizeOverrides = (value) => {
         : parsePoint(pointCostRaw, 0);
 
     const entry = {};
+    if (rawEntry.apiKeyEnv) entry.apiKeyEnv = trimToString(rawEntry.apiKeyEnv);
     if (upstreamModel) {
       entry.upstreamModel = upstreamModel;
     }
     if (pointCost !== null) {
       entry.pointCost = pointCost;
     }
-    if (entry.upstreamModel || Number.isFinite(entry.pointCost)) {
+    if (entry.apiKeyEnv || entry.upstreamModel || Number.isFinite(entry.pointCost)) {
       next[key] = entry;
     }
   }
@@ -94,6 +95,10 @@ const stringifySizeOverrides = (value) => {
 const hasSizeOverrideModel = (value) =>
   Object.values(normalizeSizeOverrides(value)).some((entry) => trimToString(entry.upstreamModel || ""));
 
+const normalizeQualities = (value) => {
+  const values = Array.isArray(value) ? value : String(value || "").split(",");
+  return ["low", "medium", "high", "xhigh", "max"].filter(q => values.includes(q));
+};
 const normalizeStaticRoute = (route, index) => ({
   route_id: trimToString(route.id),
   label: trimToString(route.label || route.id),
@@ -113,11 +118,13 @@ const normalizeStaticRoute = (route, index) => ({
   api_key: null,
   api_key_env: trimToNull(route.apiKeyEnv),
   point_cost: parsePoint(route.pointCost, 0),
+  supported_qualities: normalizeQualities(route.supportedQualities).join(","),
+  layer_surcharge: parsePoint(route.layerSurcharge, 0),
   size_overrides: stringifySizeOverrides(route.sizeOverrides),
   sort_order: parseInteger(route.sortOrder, index),
   is_active: parseBoolean(route.isActive, true),
   is_default_route:
-    trimToString(route.id) === trimToString(staticCatalog.defaultRouteId || ""),
+    route.isDefaultRoute === true || trimToString(route.id) === trimToString(staticCatalog.defaultRouteId || ""),
   is_default_nano_banana_line:
     trimToString(route.modelFamily) === "nano-banana" &&
     trimToString(route.line) === trimToString(staticCatalog.defaultNanoBananaLine || ""),
@@ -161,6 +168,9 @@ const mapRowToRoute = (row, { includeSecrets = false } = {}) => ({
   apiKeyEnv: trimToString(row.api_key_env || ""),
   pointCost: parsePoint(row.point_cost, 0),
   sizeOverrides: getMergedSizeOverrides(row),
+  directKeyOnly: staticCatalog.routes.some(r => r.id === row.route_id && r.directKeyOnly),
+  supportedQualities: normalizeQualities(row.supported_qualities),
+  layerSurcharge: parsePoint(row.layer_surcharge, 0),
   sortOrder: parseInteger(row.sort_order, 0),
   isActive: parseBoolean(row.is_active, true),
   isDefaultRoute: parseBoolean(row.is_default_route, false),
@@ -184,6 +194,7 @@ const buildCatalogFromRoutes = (routes, { includeInactive = false } = {}) => {
   const activeRoutes = sortedRoutes.filter((route) => route.isActive !== false);
 
   const defaultRoute =
+    activeRoutes.find((route) => route.modelFamily === "nano-banana" && route.isDefaultNanoBananaLine) ||
     activeRoutes.find((route) => route.isDefaultRoute) ||
     activeRoutes.find((route) => route.id === trimToString(staticCatalog.defaultRouteId || "")) ||
     activeRoutes[0] ||
@@ -217,7 +228,7 @@ const buildCatalogFromRoutes = (routes, { includeInactive = false } = {}) => {
 
 let routeSchemaPromise = null;
 
-const ensureImageRouteSchema = async () => {
+const ensureImageRouteSchema = async ({ seed = true } = {}) => {
   if (!isMySqlConfigured()) return false;
 
   if (!routeSchemaPromise) {
@@ -275,6 +286,13 @@ const ensureImageRouteSchema = async () => {
             AFTER point_cost
         `);
       }
+      for (const [column, definition] of [
+        ["supported_qualities", "VARCHAR(100) NULL"],
+        ["layer_surcharge", "DECIMAL(10,1) NOT NULL DEFAULT 0"],
+      ]) {
+        const [columns] = await pool.query("SHOW COLUMNS FROM image_routes LIKE ?", [column]);
+        if (!columns.length) await pool.query("ALTER TABLE image_routes ADD COLUMN ?? " + definition, [column]);
+      }
       const [pointCostColumns] = await pool.execute(
         "SHOW COLUMNS FROM image_routes LIKE 'point_cost'",
       );
@@ -285,6 +303,10 @@ const ensureImageRouteSchema = async () => {
           MODIFY COLUMN point_cost DECIMAL(10,1) NOT NULL DEFAULT 0
         `);
       }
+      // Existing installations switch catalogs explicitly with the migration script.
+      if (!seed) return;
+      const [existing] = await pool.execute("SELECT 1 FROM image_routes LIMIT 1");
+      if (existing.length) return;
       await withTransaction(async (connection) => {
         const nowDb = toDbDateTime();
         const rows = buildStaticRows();
@@ -296,9 +318,9 @@ const ensureImageRouteSchema = async () => {
                 transport, mode, base_url, generate_path, task_path,
                 edit_path, chat_path, upstream_model, use_request_model,
                 allow_user_api_key_without_login,
-                api_key, api_key_env, point_cost, size_overrides, sort_order, is_active,
+                api_key, api_key_env, point_cost, size_overrides, supported_qualities, layer_surcharge, sort_order, is_active,
                 is_default_route, is_default_nano_banana_line, created_at, updated_at
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             `,
             [
               row.route_id,
@@ -320,6 +342,8 @@ const ensureImageRouteSchema = async () => {
               row.api_key_env,
               row.point_cost,
               row.size_overrides,
+              row.supported_qualities,
+              row.layer_surcharge,
               row.sort_order,
               row.is_active ? 1 : 0,
               row.is_default_route ? 1 : 0,
@@ -529,6 +553,12 @@ const validateRoutePayload = (input = {}, { partial = false } = {}) => {
     next.point_cost = parsePoint(input.pointCost, 0);
   }
 
+  if (!partial || Array.isArray(input.supportedQualities)) {
+    next.supported_qualities = normalizeQualities(input.supportedQualities).join(",");
+  }
+  if (!partial || input.layerSurcharge !== undefined) {
+    next.layer_surcharge = parsePoint(input.layerSurcharge, 0);
+  }
   if (!partial || Object.prototype.hasOwnProperty.call(input, "sizeOverrides")) {
     next.size_overrides = stringifySizeOverrides(input.sizeOverrides);
   }
@@ -597,9 +627,9 @@ const validateResolvedRouteConfig = (payload) => {
     }
   }
 
-  if (allowUserApiKeyWithoutLogin && (transport !== "openai-image" || mode !== "async")) {
+  if (allowUserApiKeyWithoutLogin && transport !== "openai-image") {
     throw new Error(
-      "Direct user API key without login is supported on OpenAI async image routes only",
+      "Direct user API key without login is supported on OpenAI image routes only",
     );
   }
 };
@@ -661,9 +691,9 @@ const createManagedImageRoute = async (input = {}) => {
           transport, mode, base_url, generate_path, task_path,
           edit_path, chat_path, upstream_model, use_request_model,
           allow_user_api_key_without_login,
-          api_key, api_key_env, point_cost, size_overrides, sort_order, is_active,
+          api_key, api_key_env, point_cost, size_overrides, supported_qualities, layer_surcharge, sort_order, is_active,
           is_default_route, is_default_nano_banana_line, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `,
       [
         payload.route_id,
@@ -685,6 +715,8 @@ const createManagedImageRoute = async (input = {}) => {
         payload.api_key_env || null,
         payload.point_cost || 0,
         payload.size_overrides || null,
+        payload.supported_qualities || null,
+        payload.layer_surcharge || 0,
         payload.sort_order || 0,
         payload.is_active ?? 1,
         payload.is_default_route || 0,
@@ -850,6 +882,7 @@ const deleteManagedImageRoute = async (routeId) => {
 };
 
 module.exports = {
+  buildStaticRows,
   createManagedImageRoute,
   deleteManagedImageRoute,
   ensureImageRouteSchema,

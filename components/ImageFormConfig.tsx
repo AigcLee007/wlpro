@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import { useSelectionStore } from '../src/store/selectionStore';
 import DropUpSelect from './DropUpSelect';
 import ModelSelector from './ModelSelector';
@@ -14,7 +14,6 @@ import {
   getNormalizedImageSizeForModel,
   getGptImageQualityOptions,
   isGptImageModel,
-  normalizeGptImageQuality,
   shouldShowImageSizeSelector,
 } from '../src/config/imageModels';
 import {
@@ -52,9 +51,10 @@ export const ImageFormConfig: React.FC<ImageFormConfigProps> = ({
   restrictToDirectKeyCompatible = false,
 }) => {
   const { routes: loadedImageRoutes } = useImageRouteCatalog();
-  useImageModelCatalog();
+  const { models: loadedModels } = useImageModelCatalog();
 
   const {
+    imageExtras: extras, setImageExtras: change, referenceImages,
     aspectRatio,
     setAspectRatio,
     customRatio,
@@ -76,7 +76,7 @@ export const ImageFormConfig: React.FC<ImageFormConfigProps> = ({
     gptImageModeration,
     setGptImageModeration,
   } = useSelectionStore();
-  const lastAutoPricedModelRef = useRef<string | null>(null);
+
 
   const visibleImageModels = useMemo(
     () =>
@@ -84,7 +84,7 @@ export const ImageFormConfig: React.FC<ImageFormConfigProps> = ({
         model.isActive !== false &&
         (restrictToDirectKeyCompatible ? canUseDirectUserApiKeyForImageModel(model.id) : true),
       ),
-    [restrictToDirectKeyCompatible],
+    [restrictToDirectKeyCompatible, loadedModels, loadedImageRoutes],
   );
 
   const currentModel =
@@ -96,9 +96,9 @@ export const ImageFormConfig: React.FC<ImageFormConfigProps> = ({
     () =>
       getImageRoutesByModelFamily(currentModel.routeFamily).filter((route) => {
         if (route.isActive === false) return false;
-        return restrictToDirectKeyCompatible ? route.allowUserApiKeyWithoutLogin === true : true;
+        return restrictToDirectKeyCompatible ? route.allowUserApiKeyWithoutLogin === true : !route.directKeyOnly;
       }),
-    [currentModel.routeFamily, restrictToDirectKeyCompatible],
+    [currentModel.routeFamily, restrictToDirectKeyCompatible, loadedImageRoutes],
   );
 
   const imageRouteOptions = useMemo(
@@ -108,7 +108,7 @@ export const ImageFormConfig: React.FC<ImageFormConfigProps> = ({
         recommendCompatible: restrictToDirectKeyCompatible,
         directKeyOnly: restrictToDirectKeyCompatible,
       }),
-    [currentModel.id, restrictToDirectKeyCompatible],
+    [currentModel.id, restrictToDirectKeyCompatible, loadedImageRoutes],
   );
 
   const rawSizeOptions = getImageModelSizeOptions(currentModel.id);
@@ -123,12 +123,22 @@ export const ImageFormConfig: React.FC<ImageFormConfigProps> = ({
       getSelectedImageRoute(currentModel.id, imageLine),
     [availableRoutes, currentModel.id, imageLine, loadedImageRoutes],
   );
-  const gptQualityOptions = getGptImageQualityOptions(currentModel.id, selectedRoute?.line);
+  const gptQualityOptions = getGptImageQualityOptions(currentModel.id, selectedRoute?.line, selectedRoute.supportedQualities);
   const sizeOptions = getImageRouteSizeOptions(selectedRoute, baseSizeOptions);
   const effectiveSize = sizeOptions.includes(normalizedSize)
     ? normalizedSize
     : sizeOptions[0] || getDefaultImageSizeForModel(currentModel.id);
-  const currentUnitCost = getImageRoutePointCost(selectedRoute, effectiveSize);
+  const banana3 = currentModel.id === 'nano-banana-3';
+  const animation = selectedRoute.id === 'gpt-image-2.6-sunburst-osodm-1k';
+  const canLayer = banana3 && effectiveSize !== '8k' && referenceImages.length > 0;
+  const thinkingLevels = [selectedRoute.line === 'routek' ? 'MINIMAL' : 'LOW', 'MEDIUM', 'HIGH'];
+  const autoOnly = selectedRoute.line === 'directapi' && extras.thinking === 'LOW';
+  const currentUnitCost = getImageRoutePointCost(selectedRoute, effectiveSize, canLayer && extras.layers);
+  useEffect(() => {
+    if (!canLayer && extras.layers) change({ layers: false });
+    if (autoOnly && extras.background !== 'AUTO') change({ background: 'AUTO' });
+    if (banana3 && !thinkingLevels.includes(extras.thinking)) change({ thinking: 'MEDIUM' });
+  }, [canLayer, autoOnly, banana3, selectedRoute.line, extras, change]);
   const currentQuantity = Math.max(1, Number(quantity || 1));
   const currentTotalCost = currentUnitCost * currentQuantity;
 
@@ -162,10 +172,7 @@ export const ImageFormConfig: React.FC<ImageFormConfigProps> = ({
   useEffect(() => {
     if (availableRoutes.length === 0) return;
     if (availableRoutes.some((route) => route.line === imageLine)) return;
-    const cheapestRoute = getLowestCostImageRouteForModel(currentModel.id, normalizedSize, {
-      directKeyOnly: restrictToDirectKeyCompatible,
-    });
-    setImageLine((cheapestRoute || availableRoutes[0]).line);
+    setImageLine((availableRoutes.find(r => r.isDefaultRoute) || availableRoutes[0]).line);
   }, [
     availableRoutes,
     currentModel.id,
@@ -177,11 +184,8 @@ export const ImageFormConfig: React.FC<ImageFormConfigProps> = ({
 
   useEffect(() => {
     if (!isGptImage) return;
-    const normalizedQuality = normalizeGptImageQuality(
-      gptImageQuality,
-      currentModel.id,
-      selectedRoute?.line,
-    );
+    const normalizedQuality = gptQualityOptions.includes(gptImageQuality)
+      ? gptImageQuality : gptQualityOptions[0];
     if (normalizedQuality !== gptImageQuality) {
       setGptImageQuality(normalizedQuality);
     }
@@ -189,27 +193,8 @@ export const ImageFormConfig: React.FC<ImageFormConfigProps> = ({
     currentModel.id,
     gptImageQuality,
     isGptImage,
-    selectedRoute?.line,
+    selectedRoute,
     setGptImageQuality,
-  ]);
-
-  useEffect(() => {
-    if (availableRoutes.length === 0) return;
-    if (lastAutoPricedModelRef.current === currentModel.id) return;
-    lastAutoPricedModelRef.current = currentModel.id;
-    const cheapestRoute = getLowestCostImageRouteForModel(currentModel.id, normalizedSize, {
-      directKeyOnly: restrictToDirectKeyCompatible,
-    });
-    if (cheapestRoute && cheapestRoute.line !== imageLine) {
-      setImageLine(cheapestRoute.line);
-    }
-  }, [
-    availableRoutes.length,
-    currentModel.id,
-    imageLine,
-    normalizedSize,
-    restrictToDirectKeyCompatible,
-    setImageLine,
   ]);
 
   const ratioOptions = useMemo(() => {
@@ -252,11 +237,11 @@ export const ImageFormConfig: React.FC<ImageFormConfigProps> = ({
         return {
           value: model.id,
           label: model.label,
-          cost: displayCost,
+          cost: model.id === currentModel.id ? currentUnitCost : displayCost,
           icon: <ImageModelIcon iconKind={model.iconKind} variant="selector" />,
         };
       }),
-    [imageSize, restrictToDirectKeyCompatible, visibleImageModels],
+    [imageSize, restrictToDirectKeyCompatible, visibleImageModels, currentModel.id, currentUnitCost],
   );
 
   if (visibleImageModels.length === 0) {
@@ -276,13 +261,10 @@ export const ImageFormConfig: React.FC<ImageFormConfigProps> = ({
           value={currentModel.id}
           onChange={(value) => {
             setImageModel(value);
-            const nextSize = getNormalizedImageSizeForModel(value, imageSize);
-            const cheapestRoute = getLowestCostImageRouteForModel(value, nextSize, {
-              directKeyOnly: restrictToDirectKeyCompatible,
-            });
-            if (cheapestRoute) {
-              setImageLine(cheapestRoute.line);
-            }
+            const next = getImageRoutesByModelFamily(getImageModelById(value).routeFamily)
+              .filter(r => r.isActive !== false && (restrictToDirectKeyCompatible ? r.allowUserApiKeyWithoutLogin : !r.directKeyOnly));
+            setImageLine((next.find(r => r.isDefaultRoute) || next[0])?.line || '');
+            setImageSize(getDefaultImageSizeForModel(value));
           }}
           options={modelOptions}
         />
@@ -360,11 +342,11 @@ export const ImageFormConfig: React.FC<ImageFormConfigProps> = ({
           <div>
             <label className="mb-1 block text-[10px] text-gray-500">格式</label>
             <DropUpSelect
-              value={gptImageOutputFormat}
+              value={animation ? (extras.gif ? 'gif' : 'png') : gptImageOutputFormat}
               onChange={(value) =>
-                setGptImageOutputFormat(value as 'png' | 'jpeg' | 'webp')
+                animation ? change({ gif: value === 'gif' }) : setGptImageOutputFormat(value as 'png' | 'jpeg' | 'webp')
               }
-              options={[
+              options={animation ? [{value: 'gif', label: 'GIF'}, {value: 'png', label: 'PNG'}] : [
                 { value: 'png', label: 'PNG' },
                 { value: 'jpeg', label: 'JPEG' },
                 { value: 'webp', label: 'WebP' },
@@ -380,7 +362,7 @@ export const ImageFormConfig: React.FC<ImageFormConfigProps> = ({
               type="number"
               min={0}
               max={100}
-              disabled={gptImageOutputFormat === 'png'}
+              disabled={animation || gptImageOutputFormat === 'png'}
               value={gptImageOutputCompression ?? ''}
               onChange={(event) => commitGptCompression(event.target.value)}
               placeholder="0-100"
@@ -418,6 +400,36 @@ export const ImageFormConfig: React.FC<ImageFormConfigProps> = ({
           />
         </div>
       </div>
+
+      {banana3 && (
+        <div className="mt-2 grid grid-cols-2 gap-2 text-xs text-gray-400">
+          <div>背景
+            <DropUpSelect value={extras.background} onChange={background => change({ background })}
+              options={[{value:'AUTO',label:'自动'}, ...(!autoOnly ? [
+                {value:'OPAQUE',label:'不透明'}, {value:'TRANSPARENT',label:'透明'}] : [])]} />
+          </div>
+          <div>推理强度
+            <DropUpSelect value={extras.thinking} onChange={thinking => change({ thinking })}
+              options={thinkingLevels.map(value => ({value, label:value}))} />
+          </div>
+          <label><input type="checkbox" checked={extras.search} onChange={e => change({search:e.target.checked})} /> 网页搜索</label>
+          <label title="需要参考图，8K 不支持分层"><input type="checkbox" disabled={!canLayer}
+            checked={canLayer && extras.layers} onChange={e => change({layers:e.target.checked})} /> 分层输出
+            {!!selectedRoute.layerSurcharge && ` (+${selectedRoute.layerSurcharge})`}</label>
+        </div>
+      )}
+      {animation && (
+        <div className="mt-2 grid grid-cols-3 gap-2 text-xs text-gray-400">
+          <div>复杂度<DropUpSelect value={extras.complexity} onChange={complexity => change({complexity})}
+            options={['auto','low','medium','high'].map(value => ({value,label:value}))} /></div>
+          {extras.gif && <>
+            <label>帧数<input className="mt-1 w-full rounded bg-gray-900 p-2" type="number" min={2} max={16}
+              value={extras.frames} onChange={e => change({frames:Number(e.target.value)})} /></label>
+            <label>帧时长 ms<input className="mt-1 w-full rounded bg-gray-900 p-2" type="number" min={20} max={2000}
+              value={extras.duration} onChange={e => change({duration:Number(e.target.value)})} /></label>
+          </>}
+        </div>
+      )}
 
       <div className="mt-3 rounded-xl border border-yellow-400/[0.18] bg-yellow-400/[0.06] px-3 py-2.5">
         <div className="flex items-center justify-between gap-3">

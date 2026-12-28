@@ -1,0 +1,36 @@
+[
+  {
+    "id": "nano-banana-pro-line1",
+    "allowUserApiKeyWithoutLogin": true
+  },
+  {
+    "id": "nano-banana-pro-line2"
+  },
+  {
+    "id": "nano-banana-pro-line3"
+  },
+  {
+    "id": "nano-banana-pro-line4",
+    "allowUserApiKeyWithoutLogin": false
+  },
+  {
+    "id": "gpt-image-2-default",
+    "allowUserApiKeyWithoutLogin": true
+  },
+  {
+    "id": "gpt-image-2-line2",
+    "allowUserApiKeyWithoutLogin": true
+  },
+  {
+    "id": "gpt-image-2.5-sunburst-line1",
+    "allowUserApiKeyWithoutLogin": false
+  },
+  {
+    "id": "gpt-image-2.5-sunburst-line2",
+    "allowUserApiKeyWithoutLogin": false
+  },
+  {
+    "id": "gpt-image-2.5-sunburst-line3",
+    "allowUserApiKeyWithoutLogin": false
+  }
+]

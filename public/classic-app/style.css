@@ -5437,3 +5437,11 @@ html.classic-vip-mode .classic-live-empty {
     justify-content: flex-start !important;
   }
 }
+
+.catalog-extra[hidden] { display: none !important; }
+.catalog-extra { flex-wrap: wrap; gap: 10px; font-size: 12px; align-items: center; }
+.catalog-extra select, .catalog-extra input[type=number] {
+  padding: 5px; color: inherit; background: transparent; border: 1px solid #8886; border-radius: 6px;
+}
+.catalog-extra option { color: #222; }
+.catalog-extra input[type=number] { width: 64px; }
