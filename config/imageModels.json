@@ -81,7 +81,7 @@
       "modelFamily": "gpt-image-2.5-sunburst",
       "routeFamily": "gpt-image-2.5-sunburst",
       "requestModel": "gpt-image-2.5-sunburst",
-      "selectorCost": 2,
+      "selectorCost": 2.5,
       "iconKind": "sparkles",
       "panelLayout": "default",
       "sizeBehavior": "passthrough",

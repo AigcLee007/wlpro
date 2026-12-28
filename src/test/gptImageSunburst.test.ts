@@ -24,7 +24,7 @@ describe('gpt-image-2.5-sunburst catalog', () => {
 
   it('uses the seven production routes in order', () => {
     const routes = imageRouteCatalog.routes.filter(route => route.modelFamily === SUNBURST_MODEL_ID);
-    expect(routes.map(route => route.sizeOverrides?.['2k']?.pointCost)).toEqual([10, 4.5, 3.5, 3.5, 4.5, 2.5, 3.5]);
+    expect(routes.map(route => route.sizeOverrides?.['2k']?.pointCost)).toEqual([10, 4.5, 3.5, 3.5, 4.5, 3, 3.5]);
     expect(routes.find(route => route.isDefaultRoute)?.line).toBe('原生4K');
   });
 });

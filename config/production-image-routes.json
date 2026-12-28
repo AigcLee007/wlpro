@@ -1,5 +1,5 @@
 {
-  "defaultRouteId": "nano-banana-pro-discount",
+  "defaultRouteId": "nano-banana-pro-backup",
   "routes": [
     {
       "id": "nano-banana-pro-official-t3",
@@ -103,14 +103,14 @@
         }
       },
       "sortOrder": 3,
-      "isDefaultRoute": true
+      "isDefaultRoute": false
     },
     {
       "id": "nano-banana-pro-backup",
-      "label": "备用线路",
+      "label": "4K线路",
       "description": "",
       "modelFamily": "nano-banana",
-      "line": "备用线路",
+      "line": "4K线路",
       "transport": "openai-image",
       "mode": "async",
       "baseUrl": "https://api.visionary.beer",
@@ -119,7 +119,8 @@
       "upstreamModel": "nano-banana-pro",
       "apiKeyEnv": "Nanobananapro_visionary",
       "pointCost": 5,
-      "sortOrder": 4
+      "sortOrder": 4,
+      "isDefaultRoute": true
     },
     {
       "id": "nano-banana-pro-backup-v",
@@ -163,14 +164,14 @@
           "pointCost": 10
         }
       },
-      "isDefaultRoute": true,
+      "isDefaultRoute": false,
       "sortOrder": 0,
       "layerSurcharge": 3
     },
     {
       "id": "nano-banana-3-routek",
-      "label": "RouteK 特价",
-      "description": "RouteK Nano Banana 3 特价线路",
+      "label": "稳定线路",
+      "description": "RouteK Nano Banana 3 稳定线路",
       "modelFamily": "nano-banana-3",
       "line": "routek",
       "transport": "gemini-native",
@@ -194,7 +195,8 @@
           "pointCost": 8
         }
       },
-      "sortOrder": 1
+      "sortOrder": 1,
+      "isDefaultRoute": true
     },
     {
       "id": "nano-banana-3-mouxi-official",
@@ -578,16 +580,16 @@
       "editPath": "/v1/images/edits",
       "upstreamModel": "gpt-image-2.5-sunburst",
       "apiKeyEnv": "GPT-image-2.5-sunburst_rolldek_low",
-      "pointCost": 2,
+      "pointCost": 2.5,
       "sizeOverrides": {
         "1k": {
-          "pointCost": 2
-        },
-        "2k": {
           "pointCost": 2.5
         },
-        "4k": {
+        "2k": {
           "pointCost": 3
+        },
+        "4k": {
+          "pointCost": 3.5
         }
       },
       "supportedQualities": [
@@ -660,7 +662,7 @@
         "high"
       ],
       "sortOrder": 0,
-      "isDefaultRoute": true
+      "isDefaultRoute": false
     },
     {
       "id": "gpt-image-2.6-sunburst-mochiai",
@@ -674,16 +676,16 @@
       "editPath": "/v1/images/edits",
       "upstreamModel": "gpt-image-2.6-sunburst",
       "apiKeyEnv": "GPT-image-2.6-sunburst_mochiai",
-      "pointCost": 2,
+      "pointCost": 2.5,
       "sizeOverrides": {
         "1k": {
-          "pointCost": 2
-        },
-        "2k": {
           "pointCost": 2.5
         },
-        "4k": {
+        "2k": {
           "pointCost": 3
+        },
+        "4k": {
+          "pointCost": 3.5
         }
       },
       "supportedQualities": [
@@ -694,7 +696,7 @@
         "max"
       ],
       "sortOrder": 1,
-      "isDefaultRoute": false
+      "isDefaultRoute": true
     },
     {
       "id": "gpt-image-2.6-sunburst-osodm-1k",
@@ -761,5 +763,5 @@
       "isDefaultRoute": false
     }
   ],
-  "defaultNanoBananaLine": "特价线路"
+  "defaultNanoBananaLine": "4K线路"
 }

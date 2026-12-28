@@ -51,7 +51,12 @@ async function run() {
   try {
     const catalog = await request("image-routes/catalog");
     assert.equal(catalog.routes.length,28);
-    assert.equal(catalog.defaultRouteId,"nano-banana-pro-discount");
+    assert.equal(catalog.defaultRouteId,"nano-banana-pro-backup");
+    assert.equal(catalog.defaultNanoBananaLine,"4K线路");
+    assert.deepEqual(catalog.routes.filter(r => r.isDefaultRoute).map(r => r.id).sort(), [
+      "nano-banana-pro-backup", "nano-banana-3-routek", "gpt-image-2-native-4k",
+      "gpt-image-2.5-sunburst-native-4k", "gpt-image-2.6-sunburst-mochiai",
+    ].sort());
     assert(!JSON.stringify(catalog).includes("apiKeyEnv"));
     const nb = {routeId:"nano-banana-3-directapi",image_size:"2k",layers:true};
     await request("gemini/generate",nb,400);

@@ -8,6 +8,7 @@ import {
   type ImageModelConfig,
 } from './imageModels';
 import {
+  getSelectedImageRoute,
   getImageRoutePointCost,
   getImageRouteSizeOptions,
   getImageRoutesByModelFamily,
@@ -149,6 +150,7 @@ export const getEditableRoutesForModel = (
   const group = getImageEditModelGroup(model);
   if (!group) return [];
 
+  const defaultId = directKeyOnly ? undefined : getSelectedImageRoute(model.id).id;
   return getImageRoutesByModelFamily(model.routeFamily)
     .filter((route) => {
       if (route.isActive === false) return false;
@@ -182,6 +184,8 @@ export const getEditableRoutesForModel = (
       } satisfies ImageEditCapability;
     })
     .sort((left, right) => {
+      const priority = Number(right.routeId === defaultId) - Number(left.routeId === defaultId);
+      if (priority) return priority;
       if (left.pointCost !== right.pointCost) {
         return left.pointCost - right.pointCost;
       }

@@ -25,6 +25,42 @@ async function upsert(db, table, key, row) {
   await db.query("INSERT INTO ?? SET ? ON DUPLICATE KEY UPDATE ?", [table, values, update]);
 }
 
+// Update a previously installed v1 in place, preserving custom keys and the original rollback snapshot.
+async function updateV1(db) {
+  const defaults = ["nano-banana-pro-backup", "nano-banana-3-routek", "gpt-image-2.6-sunburst-mochiai"];
+  const repriced = ["gpt-image-2.5-sunburst-discount", "gpt-image-2.6-sunburst-mochiai"];
+  for (const id of new Set([...defaults, ...repriced])) {
+    const route = catalog.routes.find(r => r.id === id);
+    const [rows] = await db.query("SELECT * FROM image_routes WHERE route_id=? FOR UPDATE", [id]);
+    assert(rows.length && rows[0].is_active, "Missing or inactive route: " + id);
+    const patch = { updated_at: toDbDateTime() };
+    if (defaults.includes(id)) {
+      await db.query("UPDATE image_routes SET is_default_route=0, is_default_nano_banana_line=0 WHERE model_family=?", [route.modelFamily]);
+      patch.is_default_route = 1;
+    }
+    if (route.modelFamily === "nano-banana") {
+      patch.is_default_nano_banana_line = 1;
+      patch.label = route.label;
+      patch.line_value = route.line;
+    }
+    if (route.modelFamily === "nano-banana-3") {
+      patch.label = route.label;
+      patch.description = route.description;
+    }
+    if (repriced.includes(id)) {
+      const overrides = JSON.parse(rows[0].size_overrides || "{}");
+      for (const [size, spec] of Object.entries(route.sizeOverrides)) {
+        overrides[size] = { ...overrides[size], pointCost: spec.pointCost };
+      }
+      patch.point_cost = route.pointCost;
+      patch.size_overrides = JSON.stringify(overrides);
+    }
+    await db.query("UPDATE image_routes SET ? WHERE route_id=?", [patch,id]);
+  }
+  const model = models.buildStaticRows().find(m => m.model_id === "gpt-image-2.5-sunburst");
+  await db.query("UPDATE image_models SET selector_cost=? WHERE model_id=?", [model.selector_cost,model.model_id]);
+}
+
 async function main() {
   const args = process.argv.slice(2);
   const mode = args[0] || "--check";
@@ -57,10 +93,16 @@ async function main() {
     await pool.query("CREATE TABLE IF NOT EXISTS image_catalog_versions (version_id VARCHAR(32) PRIMARY KEY) ENGINE=InnoDB");
   }
   await withTransaction(async db => {
-    const version = "nb3-gpt26-v1";
-    const [versions] = await db.query("SELECT version_id FROM image_catalog_versions WHERE version_id=? FOR UPDATE", [version]);
+    const previous = "nb3-gpt26-v1";
+    const version = "nb3-gpt26-v2";
+    const [versions] = await db.query("SELECT version_id FROM image_catalog_versions WHERE version_id IN (?,?) FOR UPDATE", [previous,version]);
     if (mode === "--apply") {
-      if (versions.length) return console.log("Catalog already applied");
+      if (versions.some(row => row.version_id === version)) return console.log("Catalog already applied");
+      if (versions.length) {
+        await updateV1(db);
+        await db.query("UPDATE image_catalog_versions SET version_id=? WHERE version_id=?", [version,previous]);
+        return;
+      }
       for (const [table, key, rows] of tables) {
         const backup = table + "_before_nb3";
         const [previous] = await db.query("SELECT 1 FROM ?? LIMIT 1", [backup]);
@@ -94,7 +136,7 @@ async function main() {
           await db.query("INSERT INTO ?? SET ? ON DUPLICATE KEY UPDATE ?", [table, row, row]);
         }
       }
-      await db.query("DELETE FROM image_catalog_versions WHERE version_id=?", [version]);
+      await db.query("DELETE FROM image_catalog_versions WHERE version_id IN (?,?)", [previous,version]);
     }
   });
   console.log(mode, "finished");
